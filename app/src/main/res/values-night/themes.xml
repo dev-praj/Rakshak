@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Rakshak" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/midnight_plum</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_splash_logo</item>
+        <item name="windowSplashScreenIconBackgroundColor">@color/ultraviolet</item>
+        <item name="postSplashScreenTheme">@style/Theme.Rakshak.App</item>
+    </style>
+
+    <style name="Theme.Rakshak.App" parent="android:Theme.Material.NoActionBar">
+        <item name="android:statusBarColor">@color/midnight_plum</item>
+        <item name="android:navigationBarColor">@color/midnight_plum</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowBackground">@color/midnight_plum</item>
+        <item name="android:colorPrimary">@color/ultraviolet</item>
+        <item name="android:colorAccent">@color/hot_magenta</item>
+        <item name="android:forceDarkAllowed">false</item>
+    </style>
+</resources>
