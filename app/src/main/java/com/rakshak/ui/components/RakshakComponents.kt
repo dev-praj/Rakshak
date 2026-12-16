@@ -218,14 +218,14 @@ fun RakshakSwitch(
                 .height(32.dp)
                 .scale(scaleX = stretch, scaleY = 1f)
                 .clip(RoundedCornerShape(percent = 50))
-                .background(if (checked) colors.tertiary else colors.border),
+                .background(if (checked) colors.success else colors.border),
         )
         Box(
             Modifier
                 .offset(x = thumbOffset)
                 .size(28.dp)
                 .clip(CircleShape)
-                .background(if (checked) colors.onTertiary else colors.surface)
+                .background(if (checked) colors.successText else colors.surface)
                 .border(1.dp, colors.border, CircleShape),
         )
     }

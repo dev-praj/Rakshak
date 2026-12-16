@@ -154,7 +154,9 @@ fun SettingsScreen(onDelivery: () -> Unit) {
                     RakshakTextAction(text = if (overlayAllowed) "Open app settings" else "Allow", onClick = {
                         if (Build.VERSION.SDK_INT >= 23) {
                             runCatching {
-                                context.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, android.net.Uri.parse("package:${context.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                com.rakshak.monitoring.safeRun("Rakshak/Settings", "Overlay settings intent unavailable", Unit) {
+                                    context.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, android.net.Uri.parse("package:${context.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                }
                             }
                         }
                     })
@@ -218,11 +220,17 @@ fun SettingsScreen(onDelivery: () -> Unit) {
             rationale = ""
             when {
                 text.startsWith("Phone permission") -> phonePermission.launch(Manifest.permission.READ_PHONE_STATE)
-                text.startsWith("Exact alarms") -> if (Build.VERSION.SDK_INT >= 31) runCatching { context.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, android.net.Uri.parse("package:${context.packageName}"))) }
+                text.startsWith("Exact alarms") -> if (Build.VERSION.SDK_INT >= 31) com.rakshak.monitoring.safeRun("Rakshak/Settings", "Exact-alarm settings intent unavailable", Unit) { context.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, android.net.Uri.parse("package:${context.packageName}"))) }
                 else -> {
                     if (Build.VERSION.SDK_INT >= 23) {
                         val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).setData(android.net.Uri.parse("package:${context.packageName}"))
-                        runCatching { context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.onFailure { context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                        val opened = com.rakshak.monitoring.safeRun("Rakshak/Settings", "Battery settings intent unavailable", false) {
+                            context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                            true
+                        }
+                        if (!opened) com.rakshak.monitoring.safeRun("Rakshak/Settings", "Battery settings fallback unavailable", Unit) {
+                            context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        }
                     }
                 }
             }

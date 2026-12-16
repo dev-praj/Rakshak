@@ -39,8 +39,9 @@ object AlertController {
             MonitoringRecovery.postRestartNotice(context)
         }
         if (started && launchActivity && context is Activity) {
-            runCatching { context.startActivity(Intent(context, CountdownActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)) }
-                .onFailure { RakshakLog.error("Rakshak/Alert", "Countdown screen could not open; foreground alert remains active", it) }
+            com.rakshak.monitoring.safeRun("Rakshak/Alert", "Countdown activity could not open", Unit) {
+                context.startActivity(Intent(context, CountdownActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP))
+            }
         }
         return started
     }

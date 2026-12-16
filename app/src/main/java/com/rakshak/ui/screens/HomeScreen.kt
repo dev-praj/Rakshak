@@ -150,7 +150,9 @@ fun HomeScreen(onDelivery: () -> Unit) {
                             }
                             if (item.fix != null) {
                                 RakshakTextAction(text = "Fix", onClick = {
-                                    runCatching { context.startActivity(item.fix.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                                    com.rakshak.monitoring.safeRun("Rakshak/Home", "Permission settings intent unavailable", Unit) {
+                                        context.startActivity(item.fix.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                    }
                                 })
                             }
                         }

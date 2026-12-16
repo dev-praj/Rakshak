@@ -40,7 +40,9 @@ class MainActivity : ComponentActivity() {
         }
         if (intent?.getBooleanExtra(MonitoringRecovery.EXTRA_FULLSCREEN_SETTINGS, false) == true && android.os.Build.VERSION.SDK_INT >= 34) {
             intent.removeExtra(MonitoringRecovery.EXTRA_FULLSCREEN_SETTINGS)
-            runCatching { startActivity(android.content.Intent(android.provider.Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, android.net.Uri.parse("package:$packageName"))) }
+            com.rakshak.monitoring.safeRun("Rakshak/Activity", "Full-screen settings intent unavailable", Unit) {
+                startActivity(android.content.Intent(android.provider.Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, android.net.Uri.parse("package:$packageName")))
+            }
         }
     }
 }

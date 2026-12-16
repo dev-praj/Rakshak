@@ -43,11 +43,12 @@ object MonitoringRecovery {
     private const val CRASH_TIMES = "crash_times"
     private const val CRASH_WINDOW_MS = 120_000L
     private const val STARTUP_CRASH_WINDOW_MS = 30_000L
-    private val processStartedAt = SystemClock.elapsedRealtime()
+    @Volatile private var processStartedAt = 0L
     private val crashCounterLock = Any()
 
     fun initialize(context: Context) {
         safeRun("Rakshak/Service", "Monitoring recovery initialization failed", Unit) {
+            processStartedAt = SystemClock.elapsedRealtime()
             installCrashHandler(context.applicationContext)
             ensureChannel(context)
             val request = PeriodicWorkRequestBuilder<MonitoringWatchdogWorker>(15, TimeUnit.MINUTES).build()
