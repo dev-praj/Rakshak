@@ -4,6 +4,9 @@ import android.app.Activity
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LocalRippleConfiguration
+import androidx.compose.material3.RippleConfiguration
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -11,67 +14,96 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.SideEffect
+import androidx.compose.foundation.text.selection.LocalTextSelectionColors
+import androidx.compose.foundation.text.selection.TextSelectionColors
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 
-private val LightColors = lightColorScheme(
-    primary = Ultraviolet,
-    onPrimary = OnUltraviolet,
-    secondary = HotMagenta,
-    onSecondary = OnHotMagenta,
-    tertiary = IceCyan,
-    onTertiary = OnIceCyan,
-    error = AlertRed,
-    onError = OnAlertRed,
-    background = MintMilk,
-    onBackground = MidnightPlum,
-    surface = PanelLight,
-    onSurface = MidnightPlum,
-    surfaceVariant = MintMilk,
-    onSurfaceVariant = MutedLight,
-    outline = OutlineLight,
-    outlineVariant = OutlineLight,
-)
-
-private val DarkColors = darkColorScheme(
-    primary = Ultraviolet,
-    onPrimary = OnUltraviolet,
-    secondary = HotMagenta,
-    onSecondary = OnHotMagenta,
-    tertiary = IceCyan,
-    onTertiary = OnIceCyan,
-    error = AlertRed,
-    onError = OnAlertRed,
-    background = Blackberry,
-    onBackground = MintMilk,
-    surface = PanelDark,
-    onSurface = MintMilk,
-    surfaceVariant = PanelDark,
-    onSurfaceVariant = MutedDark,
-    outline = OutlineDark,
-    outlineVariant = OutlineDark,
-)
-
-private val RakshakShapes = Shapes(
-    extraSmall = RoundedCornerShape(14.dp),
-    small = RoundedCornerShape(14.dp),
-    medium = RoundedCornerShape(24.dp),
-    large = RoundedCornerShape(24.dp),
-    extraLarge = RoundedCornerShape(28.dp),
-)
-
-object GrapeMatcha {
-    val colors: RakshakColors
+object MachaTheme {
+    val colors: MachaPalette
         @Composable
         @ReadOnlyComposable
-        get() = LocalRakshakColors.current
+        get() = LocalMachaColors.current
 }
 
+private fun lightColorScheme(palette: MachaPalette) = lightColorScheme(
+    primary = palette.primary,
+    onPrimary = palette.primaryText,
+    primaryContainer = palette.primary,
+    onPrimaryContainer = palette.primaryText,
+    inversePrimary = palette.primary,
+    secondary = palette.secondary,
+    onSecondary = palette.secondaryText,
+    secondaryContainer = palette.secondary,
+    onSecondaryContainer = palette.secondaryText,
+    tertiary = palette.success,
+    onTertiary = palette.successText,
+    tertiaryContainer = palette.success,
+    onTertiaryContainer = palette.successText,
+    error = palette.error,
+    onError = palette.errorText,
+    errorContainer = palette.error,
+    onErrorContainer = palette.errorText,
+    background = palette.background,
+    onBackground = palette.text,
+    surface = palette.surface,
+    onSurface = palette.text,
+    surfaceVariant = palette.surface2,
+    onSurfaceVariant = palette.muted,
+    inverseSurface = palette.text,
+    inverseOnSurface = palette.background,
+    outline = palette.border,
+    outlineVariant = palette.border,
+    scrim = androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.32f),
+    surfaceTint = androidx.compose.ui.graphics.Color.Transparent,
+)
+
+private fun darkColorScheme(palette: MachaPalette) = darkColorScheme(
+    primary = palette.primary,
+    onPrimary = palette.primaryText,
+    primaryContainer = palette.primary,
+    onPrimaryContainer = palette.primaryText,
+    inversePrimary = palette.primary,
+    secondary = palette.secondary,
+    onSecondary = palette.secondaryText,
+    secondaryContainer = palette.secondary,
+    onSecondaryContainer = palette.secondaryText,
+    tertiary = palette.success,
+    onTertiary = palette.successText,
+    tertiaryContainer = palette.success,
+    onTertiaryContainer = palette.successText,
+    error = palette.error,
+    onError = palette.errorText,
+    errorContainer = palette.error,
+    onErrorContainer = palette.errorText,
+    background = palette.background,
+    onBackground = palette.text,
+    surface = palette.surface,
+    onSurface = palette.text,
+    surfaceVariant = palette.surface2,
+    onSurfaceVariant = palette.muted,
+    inverseSurface = palette.text,
+    inverseOnSurface = palette.background,
+    outline = palette.border,
+    outlineVariant = palette.border,
+    scrim = androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.32f),
+    surfaceTint = androidx.compose.ui.graphics.Color.Transparent,
+)
+
+private val MachaShapes = Shapes(
+    extraSmall = RoundedCornerShape(6.dp),
+    small = RoundedCornerShape(10.dp),
+    medium = RoundedCornerShape(14.dp),
+    large = RoundedCornerShape(18.dp),
+    extraLarge = RoundedCornerShape(22.dp),
+)
+
 @Composable
+@OptIn(ExperimentalMaterial3Api::class)
 fun RakshakTheme(darkTheme: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {
-    val palette = if (darkTheme) DarkRakshakColors else LightRakshakColors
+    val palette = if (darkTheme) RakshakPalette.Dark else RakshakPalette.Light
     val view = LocalView.current
     if (!view.isInEditMode) {
         SideEffect {
@@ -82,11 +114,21 @@ fun RakshakTheme(darkTheme: Boolean = isSystemInDarkTheme(), content: @Composabl
             WindowCompat.getInsetsController(window, view).isAppearanceLightNavigationBars = !darkTheme
         }
     }
-    CompositionLocalProvider(LocalRakshakColors provides palette) {
+    val selectionColor = palette.primary.copy(alpha = 0.35f)
+    CompositionLocalProvider(
+        LocalRakshakPalette provides palette,
+        LocalTextSelectionColors provides TextSelectionColors(
+            handleColor = selectionColor,
+            backgroundColor = selectionColor,
+        ),
+        LocalRippleConfiguration provides RippleConfiguration(
+            color = palette.primary.copy(alpha = 0.18f),
+        ),
+    ) {
         MaterialTheme(
-            colorScheme = if (darkTheme) DarkColors else LightColors,
+            colorScheme = if (darkTheme) darkColorScheme(palette) else lightColorScheme(palette),
             typography = RakshakTypography,
-            shapes = RakshakShapes,
+            shapes = MachaShapes,
             content = content,
         )
     }

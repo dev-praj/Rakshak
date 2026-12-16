@@ -15,7 +15,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -34,16 +41,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -53,6 +56,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -60,18 +64,18 @@ import androidx.core.content.ContextCompat
 import com.rakshak.RakshakApplication
 import com.rakshak.data.EmergencyContact
 import com.rakshak.monitoring.RakshakLog
-import com.rakshak.ui.theme.AlertRed
-import com.rakshak.ui.theme.IceCyan
-import com.rakshak.ui.theme.CardLight
-import com.rakshak.ui.theme.Ultraviolet
-import com.rakshak.ui.theme.MidnightPlum
-import com.rakshak.ui.theme.HotMagenta
+import com.rakshak.ui.components.RakshakIconButton
+import com.rakshak.ui.components.RakshakPrimaryButton
+import com.rakshak.ui.components.RakshakSecondaryButton
+import com.rakshak.ui.components.RakshakTextAction
+import com.rakshak.ui.theme.MachaTheme
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
 
 @Composable
 fun ContactsScreen() {
     val context = LocalContext.current
+    val colors = MachaTheme.colors
     val app = context.applicationContext as RakshakApplication
     val contacts by app.database.dao().contacts().collectAsState(initial = emptyList())
     val scope = rememberCoroutineScope()
@@ -112,21 +116,21 @@ fun ContactsScreen() {
         }
     }
 
-    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().background(colors.background)) {
         Box(
             Modifier
                 .fillMaxWidth()
-                .background(Ultraviolet)
+                .background(colors.surface2)
                 .padding(horizontal = 20.dp, vertical = 18.dp),
         ) {
             Column {
                 Text(
                     "Emergency contacts",
-                    style = MaterialTheme.typography.headlineMedium.copy(color = CardLight),
+                    style = MaterialTheme.typography.headlineMedium.copy(color = colors.text),
                 )
                 Text(
                     "Choose up to five people, in priority order.",
-                    style = MaterialTheme.typography.bodyMedium.copy(color = CardLight),
+                    style = MaterialTheme.typography.bodyMedium.copy(color = colors.muted),
                     modifier = Modifier.padding(top = 4.dp),
                 )
             }
@@ -143,41 +147,46 @@ fun ContactsScreen() {
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             item {
-                Button(
+                RakshakPrimaryButton(
+                    text = "Pick from contacts",
                     onClick = {
                         val intent = Intent(Intent.ACTION_PICK, ContactsContract.CommonDataKinds.Phone.CONTENT_URI)
                         picker.launch(intent)
                     },
                     enabled = contacts.size < 5,
-                    modifier = Modifier.fillMaxWidth().height(56.dp),
-                    shape = RoundedCornerShape(28.dp),
-                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(
-                        containerColor = HotMagenta,
-                        contentColor = MidnightPlum,
-                    ),
-                ) { Text("Pick from contacts") }
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
             item {
-                OutlinedButton(
+                RakshakSecondaryButton(
+                    text = "Type a number",
                     onClick = { pickedName = ""; pickedNumber = "+91"; editing = null; showEditor = true },
                     enabled = contacts.size < 5,
-                    modifier = Modifier.fillMaxWidth().height(52.dp),
-                    shape = RoundedCornerShape(26.dp),
-                ) { Text("Type a number") }
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
             item {
-                notice?.let {
+                AnimatedVisibility(
+                    visible = notice != null,
+                    enter = fadeIn() + scaleIn(initialScale = 0.9f),
+                    exit = fadeOut() + scaleOut(targetScale = 0.9f),
+                ) {
+                    notice?.let {
                     Row(
                         Modifier
                             .fillMaxWidth()
-                            .background(AlertRed, RoundedCornerShape(12.dp))
+                            .background(colors.error, RoundedCornerShape(12.dp))
                             .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(it, color = CardLight, modifier = Modifier.weight(1f))
-                        IconButton(onClick = { notice = null }) {
-                            Icon(Icons.Default.Close, contentDescription = "Dismiss", tint = CardLight)
-                        }
+                        Text(it, color = colors.errorText, modifier = Modifier.weight(1f))
+                        RakshakIconButton(
+                            icon = Icons.Default.Close,
+                            contentDescription = "Dismiss",
+                            onClick = { notice = null },
+                            danger = true,
+                        )
+                    }
                     }
                 }
             }
@@ -185,7 +194,8 @@ fun ContactsScreen() {
             items(5) { slot ->
                 val contact = contacts.getOrNull(slot)
                 if (contact == null) {
-                    OutlinedButton(
+                    RakshakSecondaryButton(
+                        text = "Add person ${slot + 1}",
                         onClick = {
                             pickedName = ""
                             pickedNumber = "+91"
@@ -194,86 +204,100 @@ fun ContactsScreen() {
                         },
                         enabled = contacts.size < 5,
                         modifier = Modifier.fillMaxWidth().height(72.dp),
-                        shape = RoundedCornerShape(24.dp),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, Ultraviolet.copy(alpha = 0.55f)),
-                        colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(
-                            containerColor = IceCyan.copy(alpha = 0.16f),
-                            contentColor = Ultraviolet,
-                        ),
-                    ) {
-                        Icon(Icons.Default.Add, contentDescription = null)
-                        Spacer(Modifier.size(8.dp))
-                        Text("Add person ${slot + 1}")
-                    }
+                        leadingIcon = Icons.Default.Add,
+                    )
                 } else {
                     val index = slot
+                    var isDragging by remember(contact.id) { mutableStateOf(false) }
+                    val dragScale by animateFloatAsState(
+                        targetValue = if (isDragging) 1.03f else 1f,
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioMediumBouncy,
+                            stiffness = Spring.StiffnessMedium,
+                        ),
+                        label = "contactDragScale",
+                    )
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .animateItem()
+                            .graphicsLayer { scaleX = dragScale; scaleY = dragScale }
                             .pointerInput(contacts) {
                                 var delta = 0f
                                 detectDragGestures(
+                                    onDragStart = { isDragging = true },
                                     onDragEnd = {
+                                        isDragging = false
                                         if (delta > 32f && index < contacts.lastIndex) moveContact(index, index + 1, contacts, scope, app)
                                         else if (delta < -32f && index > 0) moveContact(index, index - 1, contacts, scope, app)
                                         delta = 0f
                                     },
+                                    onDragCancel = { isDragging = false },
                                 ) { change, drag ->
                                     delta += drag.y
                                     change.consume()
                                 }
                             },
                         shape = RoundedCornerShape(24.dp),
-                        colors = CardDefaults.cardColors(containerColor = CardLight),
+                        colors = CardDefaults.cardColors(containerColor = colors.surface),
+                        elevation = CardDefaults.cardElevation(defaultElevation = if (isDragging) 8.dp else 0.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
                     ) {
                         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                 Box(
                                     Modifier
                                         .size(48.dp)
-                                        .background(IceCyan, CircleShape),
+                                        .background(colors.secondary, CircleShape),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Text(
                                         contact.name.take(1).uppercase(),
-                                        style = MaterialTheme.typography.titleLarge.copy(color = MidnightPlum),
+                                        style = MaterialTheme.typography.titleLarge.copy(color = colors.secondaryText),
                                     )
                                 }
                                 Spacer(Modifier.size(10.dp))
                                 Column(Modifier.weight(1f)) {
-                                    Text(contact.name, style = MaterialTheme.typography.titleMedium.copy(color = MidnightPlum))
-                                    Text(contact.number, style = MaterialTheme.typography.bodyMedium.copy(color = MidnightPlum))
+                                    Text(contact.name, style = MaterialTheme.typography.titleMedium.copy(color = colors.text))
+                                    Text(contact.number, style = MaterialTheme.typography.bodyMedium.copy(color = colors.muted))
                                 }
                                 Box(
                                     Modifier
-                                        .background(Ultraviolet, RoundedCornerShape(12.dp))
+                                        .background(colors.primary, RoundedCornerShape(8.dp))
                                         .padding(horizontal = 10.dp, vertical = 6.dp),
-                                ) { Text("${slot + 1}", style = MaterialTheme.typography.labelLarge.copy(color = CardLight)) }
+                                ) { Text("${slot + 1}", style = MaterialTheme.typography.labelLarge.copy(color = colors.primaryText)) }
                                 Icon(
                                     Icons.Default.DragIndicator,
                                     contentDescription = "Drag to reorder",
-                                    tint = Ultraviolet,
+                                    tint = colors.muted,
                                 )
                             }
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                IconButton(
+                                RakshakIconButton(
+                                    icon = Icons.Default.ArrowUpward,
+                                    contentDescription = "Move up",
                                     onClick = { if (index > 0) moveContact(index, index - 1, contacts, scope, app) },
                                     enabled = index > 0,
-                                ) { Icon(Icons.Default.ArrowUpward, contentDescription = "Move up") }
-                                IconButton(
+                                )
+                                RakshakIconButton(
+                                    icon = Icons.Default.ArrowDownward,
+                                    contentDescription = "Move down",
                                     onClick = { if (index < contacts.lastIndex) moveContact(index, index + 1, contacts, scope, app) },
                                     enabled = index < contacts.lastIndex,
-                                ) { Icon(Icons.Default.ArrowDownward, contentDescription = "Move down") }
-                                TextButton(onClick = { scope.launch { notice = trySendTest(context, contact) } }) {
-                                    Text("Send test message")
-                                }
+                                )
+                                RakshakTextAction(text = "Send test message", onClick = { scope.launch { notice = trySendTest(context, contact) } })
                                 Spacer(Modifier.weight(1f))
-                                IconButton(onClick = { editing = contact; pickedName = contact.name; pickedNumber = contact.number; showEditor = true }) {
-                                    Icon(Icons.Default.Edit, contentDescription = "Edit contact")
-                                }
-                                IconButton(onClick = { scope.launch { app.database.dao().deleteContact(contact) } }) {
-                                    Icon(Icons.Default.Delete, contentDescription = "Delete contact", tint = AlertRed)
-                                }
+                                RakshakIconButton(
+                                    icon = Icons.Default.Edit,
+                                    contentDescription = "Edit contact",
+                                    onClick = { editing = contact; pickedName = contact.name; pickedNumber = contact.number; showEditor = true },
+                                )
+                                RakshakIconButton(
+                                    icon = Icons.Default.Delete,
+                                    contentDescription = "Delete contact",
+                                    onClick = { scope.launch { app.database.dao().deleteContact(contact) } },
+                                    danger = true,
+                                )
                             }
                         }
                     }
@@ -329,12 +353,20 @@ private fun normalizePickedNumber(raw: String): String {
 
 private suspend fun trySendTest(context: android.content.Context, contact: EmergencyContact): String {
     if (ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) return "Allow SMS permission in Settings to send a test message."
-    return runCatching {
+    return try {
         val settings = (context.applicationContext as RakshakApplication).preferences.settings.first()
         com.rakshak.alerts.SimResolver.smsManager(context, settings.simSubscriptionId)
             .sendTextMessage(contact.number, null, "Rakshak test message. No emergency was detected.", null, null)
         "Test message sent to ${contact.name}."
-    }.getOrElse { "Test alert could not start. Open Rakshak and try again." }
+    } catch (error: kotlinx.coroutines.CancellationException) {
+        throw error
+    } catch (error: SecurityException) {
+        com.rakshak.monitoring.RakshakLog.error("Rakshak/Contacts", "Test SMS permission was revoked", error)
+        "Test alert could not start. Open Rakshak and try again."
+    } catch (error: Exception) {
+        com.rakshak.monitoring.RakshakLog.error("Rakshak/Contacts", "Test SMS failed", error)
+        "Test alert could not start. Open Rakshak and try again."
+    }
 }
 
 @Composable
@@ -350,7 +382,13 @@ private fun ContactEditor(initialName: String, initialNumber: String, enabled: B
             OutlinedTextField(number, { number = it }, label = { Text("Phone number") }, supportingText = { Text("Use international format, for example +91 9876543210.") }, singleLine = true, isError = number.isNotBlank() && !valid)
             if (number.isNotBlank() && !valid) Text("Enter a valid international number.", color = MaterialTheme.colorScheme.error)
         } },
-        confirmButton = { Button(onClick = { if (name.isNotBlank() && valid && enabled) onSave(name.trim(), number.filter { it == '+' || it.isDigit() }) }, enabled = name.isNotBlank() && valid && enabled) { Text("Add contact") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        confirmButton = {
+            RakshakPrimaryButton(
+                text = "Add contact",
+                onClick = { if (name.isNotBlank() && valid && enabled) onSave(name.trim(), number.filter { it == '+' || it.isDigit() }) },
+                enabled = name.isNotBlank() && valid && enabled,
+            )
+        },
+        dismissButton = { RakshakTextAction(text = "Cancel", onClick = onDismiss) },
     )
 }

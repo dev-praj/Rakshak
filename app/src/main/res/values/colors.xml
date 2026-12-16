@@ -1,16 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="ultraviolet">#7B2FF7</color>
-    <color name="hot_magenta">#FF2E93</color>
-    <color name="electric_lime">#C6FF3D</color>
-    <color name="ice_cyan">#22E4F0</color>
-    <color name="midnight_plum">#1A0624</color>
-    <color name="alert_red">#E5002B</color>
-    <color name="light_background">#FAF5FF</color>
-    <color name="card_dark">#2A1038</color>
-    <color name="card_light">#FFFFFF</color>
-    <color name="on_hot_magenta">#1A0624</color>
-    <color name="on_electric_lime">#1A2600</color>
-    <color name="on_ice_cyan">#002A2E</color>
-    <color name="ic_launcher_background">#7B2FF7</color>
+    <color name="macha_background">#F5F1EA</color>
+    <color name="macha_surface">#FFFFFF</color>
+    <color name="macha_surface2">#EDE8DE</color>
+    <color name="macha_border">#DDD6C8</color>
+    <color name="macha_text">#151517</color>
+    <color name="macha_muted">#6B665E</color>
+    <color name="macha_primary">#F04A1A</color>
+    <color name="macha_secondary">#1F5FE8</color>
+    <color name="macha_highlight">#E5B100</color>
+    <color name="macha_success">#1BA5D6</color>
+    <color name="macha_error">#C9150C</color>
+    <color name="macha_ripple">#33F04A1A</color>
+    <color name="ic_launcher_background">#0E0E0D</color>
+    <color name="ic_launcher_ink">#0E0E0D</color>
 </resources>

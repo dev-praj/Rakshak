@@ -1,118 +1,84 @@
 package com.rakshak.ui.theme
 
+import android.content.Context
+import android.content.res.Configuration
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 
-val Ultraviolet = Color(0xFF7B2FF7)
-val HotMagenta = Color(0xFFFF2E93)
-val ElectricLime = Color(0xFFC6FF3D)
-val IceCyan = Color(0xFF22E4F0)
-val MidnightPlum = Color(0xFF1A0624)
-val AlertRed = Color(0xFFE5002B)
-val LightBackground = Color(0xFFFAF5FF)
-val CardDark = Color(0xFF2A1038)
-val CardLight = Color(0xFFFFFFFF)
-val OnUltraviolet = Color(0xFFFFFFFF)
-val OnHotMagenta = Color(0xFF1A0624)
-val OnElectricLime = Color(0xFF1A2600)
-val OnIceCyan = Color(0xFF002A2E)
-val OnAlertRed = Color(0xFFFFFFFF)
-val MutedLight = Color(0xFF5C4669)
-val MutedDark = Color(0xFFDCCFE5)
-val OutlineLight = Color(0xFF9D8DAA)
-val OutlineDark = Color(0xFF684C73)
-val BlobOff = OutlineLight
-
-val Grape = Ultraviolet
-val Matcha = ElectricLime
-val Butter = IceCyan
-val MintMilk = LightBackground
-val Blackberry = MidnightPlum
-val Cherry = AlertRed
-val OnGrape = OnUltraviolet
-val OnMatcha = OnElectricLime
-val OnButter = OnIceCyan
-val OnCherry = OnAlertRed
-val PanelLight = CardLight
-val PanelDark = CardDark
-
 @Immutable
-data class RakshakColors(
-    val grape: Color,
-    val matcha: Color,
-    val butter: Color,
-    val hotMagenta: Color,
-    val onHotMagenta: Color,
-    val electricLime: Color,
-    val onElectricLime: Color,
-    val iceCyan: Color,
-    val onIceCyan: Color,
-    val mintMilk: Color,
-    val blackberry: Color,
-    val cherry: Color,
-    val onGrape: Color,
-    val onMatcha: Color,
-    val onButter: Color,
-    val onCherry: Color,
+data class RakshakColorTokens(
     val background: Color,
-    val onBackground: Color,
-    val panel: Color,
+    val surface: Color,
+    val surface2: Color,
+    val border: Color,
+    val text: Color,
     val muted: Color,
-    val blobOff: Color,
-    val outline: Color,
+    val primary: Color,
+    val primaryText: Color,
+    val secondary: Color,
+    val secondaryText: Color,
+    val highlight: Color,
+    val highlightText: Color,
+    val success: Color,
+    val successText: Color,
+    val error: Color,
+    val errorText: Color,
 )
 
-val LightRakshakColors = RakshakColors(
-    grape = Grape,
-    matcha = Matcha,
-    butter = Butter,
-    hotMagenta = HotMagenta,
-    onHotMagenta = OnHotMagenta,
-    electricLime = ElectricLime,
-    onElectricLime = OnElectricLime,
-    iceCyan = IceCyan,
-    onIceCyan = OnIceCyan,
-    mintMilk = MintMilk,
-    blackberry = Blackberry,
-    cherry = Cherry,
-    onGrape = OnGrape,
-    onMatcha = OnMatcha,
-    onButter = OnButter,
-    onCherry = OnCherry,
-    background = MintMilk,
-    onBackground = Blackberry,
-    panel = PanelLight,
-    muted = MutedLight,
-    blobOff = BlobOff,
-    outline = OutlineLight,
-)
+typealias MachaPalette = RakshakColorTokens
 
-val DarkRakshakColors = RakshakColors(
-    grape = Grape,
-    matcha = Matcha,
-    butter = Butter,
-    hotMagenta = HotMagenta,
-    onHotMagenta = OnHotMagenta,
-    electricLime = ElectricLime,
-    onElectricLime = OnElectricLime,
-    iceCyan = IceCyan,
-    onIceCyan = OnIceCyan,
-    mintMilk = MintMilk,
-    blackberry = Blackberry,
-    cherry = Cherry,
-    onGrape = OnGrape,
-    onMatcha = OnMatcha,
-    onButter = OnButter,
-    onCherry = OnCherry,
-    background = Blackberry,
-    onBackground = MintMilk,
-    panel = PanelDark,
-    muted = MutedDark,
-    blobOff = OutlineDark,
-    outline = OutlineDark,
-)
+object RakshakPalette {
+    val Dark = RakshakColorTokens(
+        background = Color(0xFF0E0E0D),
+        surface = Color(0xFF171716),
+        surface2 = Color(0xFF20201E),
+        border = Color(0xFF2D2C2A),
+        text = Color(0xFFF5F1EA),
+        muted = Color(0xFF918D86),
+        primary = Color(0xFFFF5C33),
+        primaryText = Color(0xFF151517),
+        secondary = Color(0xFF2F7BFF),
+        secondaryText = Color(0xFF151517),
+        highlight = Color(0xFFFFE14D),
+        highlightText = Color(0xFF151517),
+        success = Color(0xFF4CC9F0),
+        successText = Color(0xFF151517),
+        error = Color(0xFFE8261C),
+        errorText = Color.Black,
+    )
 
-val LocalRakshakColors = staticCompositionLocalOf { LightRakshakColors }
+    val Light = RakshakColorTokens(
+        background = Color(0xFFF5F1EA),
+        surface = Color(0xFFFFFFFF),
+        surface2 = Color(0xFFEDE8DE),
+        border = Color(0xFFDDD6C8),
+        text = Color(0xFF151517),
+        muted = Color(0xFF6B665E),
+        primary = Color(0xFFF04A1A),
+        primaryText = Color(0xFF151517),
+        secondary = Color(0xFF1F5FE8),
+        secondaryText = Color(0xFFFFFFFF),
+        highlight = Color(0xFFE5B100),
+        highlightText = Color(0xFF151517),
+        success = Color(0xFF1BA5D6),
+        successText = Color(0xFF151517),
+        error = Color(0xFFC9150C),
+        errorText = Color(0xFFFFFFFF),
+    )
 
-val White = Color(0xFFFFFFFF)
+    fun forContext(context: Context): RakshakColorTokens {
+        val isDark = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
+            Configuration.UI_MODE_NIGHT_YES
+        return if (isDark) Dark else Light
+    }
+}
+
+object MachaColors {
+    val Dark get() = RakshakPalette.Dark
+    val Light get() = RakshakPalette.Light
+    fun forContext(context: Context) = RakshakPalette.forContext(context)
+}
+
+val LocalRakshakPalette = staticCompositionLocalOf { RakshakPalette.Light }
+val LocalMachaColors = LocalRakshakPalette

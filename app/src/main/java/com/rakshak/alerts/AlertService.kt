@@ -41,7 +41,12 @@ import com.rakshak.monitoring.MonitoringLifecycle
 import com.rakshak.monitoring.MonitoringState
 import com.rakshak.monitoring.RakshakLog
 import com.rakshak.monitoring.MonitoringRecovery
+import com.rakshak.monitoring.SafeServiceStarter
+import com.rakshak.monitoring.safeRun
+import com.rakshak.monitoring.safeRunSuspend
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -58,7 +63,10 @@ import kotlin.coroutines.resume
 
 class AlertService : Service() {
     private val handler = Handler(Looper.getMainLooper())
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val serviceExceptionHandler = CoroutineExceptionHandler { _, error ->
+        RakshakLog.error("Rakshak/Alert", "Alert service coroutine failed", error)
+    }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + serviceExceptionHandler)
     private var type = TriggerType.FREE_FALL
     private var dryRun = false
     private var endAt = 0L
@@ -79,14 +87,23 @@ class AlertService : Service() {
 
     private val ticker = object : Runnable {
         override fun run() {
-            MonitoringLifecycle.machine.touchAlertService()
-            val remaining = ((endAt - System.currentTimeMillis() + 999) / 1000).toInt().coerceAtLeast(0)
-            AlertState.update(AlertUiState(true, type, remaining, dryRun))
-            if (remaining <= 0) { handler.removeCallbacks(this); sendPipeline() }
-            else {
-                playAlertPulse(remaining)
-                updateNotification(remaining)
-                handler.postDelayed(this, 1_000L)
+            val succeeded = safeRun("Rakshak/Alert", "Countdown callback failed", false) {
+                MonitoringLifecycle.machine.touchAlertService()
+                val remaining = ((endAt - System.currentTimeMillis() + 999) / 1000).toInt().coerceAtLeast(0)
+                AlertState.update(AlertUiState(true, type, remaining, dryRun))
+                if (remaining <= 0) {
+                    handler.removeCallbacks(this)
+                    sendPipeline()
+                } else {
+                    playAlertPulse(remaining)
+                    updateNotification(remaining)
+                    handler.postDelayed(this, 1_000L)
+                }
+                true
+            }
+            if (!succeeded) {
+                MonitoringLifecycle.machine.finish()
+                stopSelf()
             }
         }
     }
@@ -94,56 +111,93 @@ class AlertService : Service() {
     override fun onCreate() {
         super.onCreate()
         MonitoringLifecycle.machine.touchAlertService()
-        AlertController.ensureChannel(this)
+        if (!safeRun("Rakshak/Alert", "Could not create alert notification channel", false) {
+                AlertController.ensureChannel(this)
+                true
+            }
+        ) {
+            MonitoringLifecycle.machine.finish()
+            stopSelf()
+            return
+        }
         val locationGranted = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED || ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
         val healthGranted = ContextCompat.checkSelfPermission(this, Manifest.permission.ACTIVITY_RECOGNITION) == PackageManager.PERMISSION_GRANTED
-        val notification = buildNotification("Preparing alert")
+        val notification = safeRun<Notification?>(
+            "Rakshak/Alert",
+            "Could not build alert notification",
+            null,
+        ) { buildNotification("Preparing alert") }
+        if (notification == null) {
+            MonitoringLifecycle.machine.finish()
+            stopSelf()
+            return
+        }
         try {
             if (Build.VERSION.SDK_INT >= 29) {
                 var fgsType = (if (healthGranted) ServiceInfo.FOREGROUND_SERVICE_TYPE_HEALTH else 0) or if (locationGranted) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0
                 if (Build.VERSION.SDK_INT >= 34 && fgsType == 0) fgsType = ServiceInfo.FOREGROUND_SERVICE_TYPE_SHORT_SERVICE
-                if (fgsType == 0) startForeground(NOTIFICATION_ID, notification)
-                else startForeground(NOTIFICATION_ID, notification, fgsType)
+                startForeground(NOTIFICATION_ID, notification, fgsType)
             } else startForeground(NOTIFICATION_ID, notification)
         } catch (error: Exception) {
             RakshakLog.error("Rakshak/Alert", "Could not enter foreground alert service", error)
-            com.rakshak.monitoring.MonitoringRecovery.postRestartNotice(this, "Emergency alert could not start. Check notification and location permissions.")
+            safeRun("Rakshak/Alert", "Could not post alert recovery notification", Unit) {
+                MonitoringRecovery.postRestartNotice(this)
+            }
+            MonitoringLifecycle.machine.finish()
             stopSelf()
             return
         }
-        val saved = getSharedPreferences(PREFS, MODE_PRIVATE)
-        type = runCatching { TriggerType.valueOf(saved.getString("type", type.name) ?: type.name) }.getOrDefault(type)
-        dryRun = saved.getBoolean("dry", false)
-        endAt = saved.getLong("active_end", 0L)
-        if (endAt > 0L) MonitoringLifecycle.machine.touchCountdownDeadline(endAt)
-        startedAt = System.currentTimeMillis()
-        updatesStopped = saved.getBoolean("updates_stopped", false)
-        tts = android.speech.tts.TextToSpeech(this) { status ->
-            ttsReady = status == android.speech.tts.TextToSpeech.SUCCESS
-            if (!ttsReady) RakshakLog.alert("Text to speech initialization failed")
+        val restored = safeRun("Rakshak/Alert", "Could not restore alert state", false) {
+            val saved = getSharedPreferences(PREFS, MODE_PRIVATE)
+            type = runCatching { TriggerType.valueOf(saved.getString("type", type.name) ?: type.name) }.getOrDefault(type)
+            dryRun = saved.getBoolean("dry", false)
+            endAt = saved.getLong("active_end", 0L)
+            if (endAt > 0L) MonitoringLifecycle.machine.touchCountdownDeadline(endAt)
+            startedAt = System.currentTimeMillis()
+            updatesStopped = saved.getBoolean("updates_stopped", false)
+            tts = safeRun(
+                "Rakshak/Alert",
+                "Text to speech could not initialize",
+                null,
+            ) {
+                android.speech.tts.TextToSpeech(this) { status ->
+                    ttsReady = status == android.speech.tts.TextToSpeech.SUCCESS
+                    if (!ttsReady) RakshakLog.alert("Text to speech initialization failed")
+                }
+            }
+            if (endAt > System.currentTimeMillis()) {
+                if (MonitoringLifecycle.machine.state() == MonitoringState.MONITORING) MonitoringLifecycle.machine.acceptTrigger()
+                val remaining = ((endAt - System.currentTimeMillis() + 999) / 1000).toInt()
+                AlertState.update(AlertUiState(true, type, remaining, dryRun))
+                startLocationRequest()
+                requestAudioFocus()
+                scheduleAlarm(endAt)
+                handler.post(ticker)
+                updateNotification(remaining)
+                launchCountdownActivity(endAt)
+            } else if (endAt > 0L) {
+                handler.post { sendPipeline() }
+            }
+            true
         }
-        if (endAt > System.currentTimeMillis()) {
-            if (MonitoringLifecycle.machine.state() == MonitoringState.MONITORING) MonitoringLifecycle.machine.acceptTrigger()
-            val remaining = ((endAt - System.currentTimeMillis() + 999) / 1000).toInt()
-            AlertState.update(AlertUiState(true, type, remaining, dryRun))
-            startLocationRequest()
-            requestAudioFocus()
-            scheduleAlarm(endAt)
-            handler.post(ticker)
-            updateNotification(remaining)
-            launchCountdownActivity(endAt)
-        } else if (endAt > 0L) {
-            handler.post { sendPipeline() }
+        if (!restored) {
+            MonitoringLifecycle.machine.finish()
+            stopSelf()
         }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
+        val result = safeRun("Rakshak/Alert", "Alert service command failed", START_NOT_STICKY) {
+            when (intent?.action) {
             ACTION_START -> startCountdown(intent)
             ACTION_CANCEL -> cancelAlert()
             ACTION_SEND -> sendPipeline()
             ACTION_UPGRADE -> {
-                val upgraded = TriggerType.valueOf(intent.getStringExtra(EXTRA_TYPE) ?: TriggerType.IMPACT_FALL.name)
+                val upgraded = safeRun(
+                    "Rakshak/Alert",
+                    "Invalid alert upgrade type",
+                    TriggerType.IMPACT_FALL,
+                ) { TriggerType.valueOf(intent.getStringExtra(EXTRA_TYPE) ?: TriggerType.IMPACT_FALL.name) }
                 if (AlertState.state.value.active) {
                     type = upgraded
                     AlertState.update(AlertState.state.value.copy(type = type))
@@ -171,8 +225,16 @@ class AlertService : Service() {
                 } else stopSelf(startId)
             }
             else -> { RakshakLog.alert("Unknown alert service action: ${intent.action}"); stopSelf(startId) }
+            }
+            START_REDELIVER_INTENT
         }
-        return START_REDELIVER_INTENT
+        if (result == START_NOT_STICKY) {
+            safeRun("Rakshak/Alert", "Could not reset failed alert command", Unit) {
+                MonitoringLifecycle.machine.finish()
+            }
+            stopSelf(startId)
+        }
+        return result
     }
 
     private fun startCountdown(intent: Intent) {
@@ -180,33 +242,44 @@ class AlertService : Service() {
         startPending = true
         type = runCatching { TriggerType.valueOf(intent.getStringExtra(EXTRA_TYPE) ?: "FREE_FALL") }.getOrDefault(TriggerType.FREE_FALL)
         scope.launch {
-            val settings = runCatching { (application as RakshakApplication).preferences.settings.first() }
-                .onFailure { RakshakLog.error("Rakshak/Alert", "Could not read alert settings", it) }.getOrNull()
+            val settings = safeRunSuspend(
+                "Rakshak/Alert",
+                "Could not read alert settings",
+                null,
+            ) { (application as RakshakApplication).preferences.settings.first() }
             val duration = if (type == TriggerType.FREE_FALL) 10 else settings?.impactCountdown ?: 30
             handler.post {
-                startPending = false
-                followUpRunnable?.let { handler.removeCallbacks(it) }
-                followUpRunnable = null
-                dryRun = intent.getBooleanExtra(EXTRA_DRY_RUN, false) || settings?.testMode == true
-                endAt = System.currentTimeMillis() + duration * 1_000L
-                MonitoringLifecycle.machine.touchCountdownDeadline(endAt)
-                startedAt = System.currentTimeMillis()
-                updatesStopped = false
-                getSharedPreferences(PREFS, MODE_PRIVATE).edit().putLong("active_end", endAt).putString("type", type.name).putBoolean("dry", dryRun).putBoolean("updates_stopped", false).apply()
-                acquireWakeLock()
-                AlertState.update(AlertUiState(true, type, duration, dryRun))
-                scheduleAlarm(endAt)
-                startLocationRequest()
-                requestAudioFocus()
-                handler.removeCallbacks(ticker)
-                handler.post(ticker)
-                updateNotification(duration)
-                launchCountdownActivity(endAt)
-                if (Build.VERSION.SDK_INT >= 34) {
-                    val allowed = getSystemService(NotificationManager::class.java).canUseFullScreenIntent()
-                    if (!allowed) MonitoringRecovery.postFullScreenSettingsNotice(this@AlertService)
+                val started = safeRun("Rakshak/Alert", "Could not initialize alert countdown", false) {
+                    startPending = false
+                    followUpRunnable?.let { handler.removeCallbacks(it) }
+                    followUpRunnable = null
+                    dryRun = intent.getBooleanExtra(EXTRA_DRY_RUN, false) || settings?.testMode == true
+                    endAt = System.currentTimeMillis() + duration * 1_000L
+                    MonitoringLifecycle.machine.touchCountdownDeadline(endAt)
+                    startedAt = System.currentTimeMillis()
+                    updatesStopped = false
+                    getSharedPreferences(PREFS, MODE_PRIVATE).edit().putLong("active_end", endAt).putString("type", type.name).putBoolean("dry", dryRun).putBoolean("updates_stopped", false).apply()
+                    acquireWakeLock()
+                    AlertState.update(AlertUiState(true, type, duration, dryRun))
+                    scheduleAlarm(endAt)
+                    startLocationRequest()
+                    requestAudioFocus()
+                    handler.removeCallbacks(ticker)
+                    handler.post(ticker)
+                    updateNotification(duration)
+                    launchCountdownActivity(endAt)
+                    if (Build.VERSION.SDK_INT >= 34) {
+                        val allowed = getSystemService(NotificationManager::class.java).canUseFullScreenIntent()
+                        if (!allowed) MonitoringRecovery.postFullScreenSettingsNotice(this@AlertService)
+                    }
+                    RakshakLog.alert("Countdown started for $type ($duration seconds)")
+                    true
                 }
-                RakshakLog.alert("Countdown started for $type ($duration seconds)")
+                if (!started) {
+                    startPending = false
+                    MonitoringLifecycle.machine.finish()
+                    stopSelf()
+                }
             }
         }
     }
@@ -220,7 +293,7 @@ class AlertService : Service() {
             .putExtra("deadline", deadline)
         try {
             startActivity(launch)
-        } catch (error: Exception) {
+        } catch (error: Throwable) {
             RakshakLog.alert("Direct countdown launch blocked; full-screen intent remains fallback canOverlay=$canOverlay")
         }
     }
@@ -231,14 +304,34 @@ class AlertService : Service() {
         try {
             if (Build.VERSION.SDK_INT >= 31 && am.canScheduleExactAlarms()) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
             else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
-        } catch (_: SecurityException) { am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi) }
+        } catch (error: Exception) {
+            RakshakLog.error("Rakshak/Alert", "Could not schedule exact countdown alarm; using fallback", error)
+            runCatching { am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi) }
+                .onFailure { RakshakLog.error("Rakshak/Alert", "Could not schedule fallback countdown alarm", it) }
+        }
     }
 
     private fun startLocationRequest() {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED && ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) return
-        val client = LocationServices.getFusedLocationProviderClient(this)
-        client.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, null).addOnSuccessListener { if (it != null) lastLocation = it }
-        client.lastLocation.addOnSuccessListener { if (lastLocation == null || (it != null && it.accuracy < (lastLocation?.accuracy ?: Float.MAX_VALUE))) lastLocation = it }
+        safeRun("Rakshak/Alert", "Could not request alert location", Unit) {
+            val client = LocationServices.getFusedLocationProviderClient(this)
+            client.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, null)
+                .addOnSuccessListener { result ->
+                    safeRun("Rakshak/Alert", "Current-location callback failed", Unit) {
+                        if (result != null) lastLocation = result
+                    }
+                }
+                .addOnFailureListener { RakshakLog.error("Rakshak/Alert", "Current location unavailable", it) }
+            client.lastLocation
+                .addOnSuccessListener { result ->
+                    safeRun("Rakshak/Alert", "Last-location callback failed", Unit) {
+                        if (lastLocation == null || (result != null && result.accuracy < (lastLocation?.accuracy ?: Float.MAX_VALUE))) {
+                            lastLocation = result
+                        }
+                    }
+                }
+                .addOnFailureListener { RakshakLog.error("Rakshak/Alert", "Last location unavailable", it) }
+        }
     }
 
     private fun playAlertPulse(seconds: Int) {
@@ -264,7 +357,7 @@ class AlertService : Service() {
             focusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT).setAudioAttributes(
                 AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
             ).build()
-            audioManager?.requestAudioFocus(focusRequest!!)
+            focusRequest?.let { audioManager?.requestAudioFocus(it) }
         } else @Suppress("DEPRECATION") audioManager?.requestAudioFocus(null, AudioManager.STREAM_ALARM, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
         }.onFailure { RakshakLog.error("Rakshak/Alert", "Could not request alert audio focus", it) }
     }
@@ -283,21 +376,42 @@ class AlertService : Service() {
         scope.launch {
           try {
             val app = application as RakshakApplication
-            val profile = app.database.dao().medicalProfile().first() ?: MedicalProfile()
-            val settings = app.preferences.settings.first()
+            val profile = safeRunSuspend(
+                "Rakshak/Alert",
+                "Could not read medical profile",
+                MedicalProfile(),
+            ) { app.database.dao().medicalProfile().first() ?: MedicalProfile() }
+            val settings = safeRunSuspend(
+                "Rakshak/Alert",
+                "Could not read alert settings",
+                RakshakSettings(),
+            ) { app.preferences.settings.first() }
             emergencyNumber = settings.emergencyNumber
-            val contacts = app.database.dao().getContacts()
-            val location = lastLocation ?: lastKnownLocation()
+            val contacts = safeRunSuspend(
+                "Rakshak/Alert",
+                "Could not read emergency contacts",
+                emptyList(),
+            ) { app.database.dao().getContacts() }
+            val location = safeRunSuspend(
+                "Rakshak/Alert",
+                "Could not resolve alert location",
+                null,
+            ) { lastLocation ?: lastKnownLocation() }
             startLocationRequest()
             val message = createMessage(profile, type, location)
             if (dryRun || settings.testMode) {
                 app.database.dao().log(AlertEvent(triggerType = type.name, outcome = "dry run"))
                 releaseWakeLock()
                 handler.post {
-                    AlertState.update(AlertUiState(false, type, 0, true, message, true))
-                    updateNotification("Test complete. Nothing was sent.")
-                    MonitoringLifecycle.machine.finish()
-                    handler.postDelayed({ stopSelf() }, 60_000L)
+                    safeRun("Rakshak/Alert", "Could not complete test alert", Unit) {
+                        try {
+                            AlertState.update(AlertUiState(false, type, 0, true, message, true))
+                            updateNotification("Test complete. Nothing was sent.")
+                            handler.postDelayed({ stopSelf() }, 60_000L)
+                        } finally {
+                            MonitoringLifecycle.machine.finish()
+                        }
+                    }
                 }
                 return@launch
             }
@@ -309,10 +423,23 @@ class AlertService : Service() {
             } else if (!hasSmsPermission) {
                 contacts.forEach { app.database.dao().addDelivery(DeliveryRecord(recipientName = it.name, recipientNumber = it.number, status = "Failed: allow SMS in Settings")) }
             } else {
-                contacts.forEach { contact -> if (sendToContact(contact, message, settings, location)) sendRequested++ }
+                contacts.forEach { contact ->
+                    val sent = safeRunSuspend(
+                        "Rakshak/Alert",
+                        "SMS step failed for a contact",
+                        false,
+                    ) { sendToContact(contact, message, settings, location) }
+                    if (sent) sendRequested++
+                }
             }
-            placeEmergencyCall(settings.emergencyNumber)
-            launch { sendReverseAddress(profile, contacts, location, settings) }
+            safeRun("Rakshak/Alert", "Emergency dialer step failed", Unit) {
+                placeEmergencyCall(settings.emergencyNumber)
+            }
+            launch {
+                safeRunSuspend("Rakshak/Alert", "Reverse-address SMS step failed", Unit) {
+                    sendReverseAddress(profile, contacts, location, settings)
+                }
+            }
             val sendSummary = when {
                 contacts.isEmpty() -> "No SMS sent. Add an emergency contact."
                 !hasSmsPermission -> "No SMS sent. Allow SMS permission in Settings."
@@ -323,23 +450,37 @@ class AlertService : Service() {
             val follow = !updatesStopped
             releaseWakeLock()
             handler.post {
-                AlertState.update(AlertUiState(false, type, 0, false, null, true, follow, settings.emergencyNumber))
-                updateNotification(sendSummary)
-                if (follow) {
-                    MonitoringLifecycle.machine.beginFollowUp()
-                    scheduleFollowUp(settings, location)
-                } else MonitoringLifecycle.machine.finish()
-                handler.postDelayed({ if (!updatesStopped) stopSelf() }, (10 * 60_000L - (System.currentTimeMillis() - startedAt)).coerceAtLeast(15_000L))
+                val completed = safeRun("Rakshak/Alert", "Could not finish emergency alert delivery", false) {
+                    AlertState.update(AlertUiState(false, type, 0, false, null, true, follow, settings.emergencyNumber))
+                    updateNotification(sendSummary)
+                    if (follow) {
+                        MonitoringLifecycle.machine.beginFollowUp()
+                        scheduleFollowUp(settings, location)
+                    } else MonitoringLifecycle.machine.finish()
+                    handler.postDelayed({ if (!updatesStopped) stopSelf() }, (10 * 60_000L - (System.currentTimeMillis() - startedAt)).coerceAtLeast(15_000L))
+                    true
+                }
+                if (!completed) {
+                    MonitoringLifecycle.machine.finish()
+                    stopSelf()
+                }
             }
+          } catch (error: CancellationException) {
+            throw error
           } catch (error: Exception) {
             RakshakLog.error("Rakshak/Alert", "Emergency message pipeline failed", error)
             releaseWakeLock()
             runCatching { (application as RakshakApplication).database.dao().log(AlertEvent(triggerType = type.name, outcome = "Failed: ${error.javaClass.simpleName}")) }
             handler.post {
-                AlertState.update(AlertUiState(false, type, 0, dryRun, null, true))
-                updateNotification("Alert could not send. Check contacts, permissions, and SIM service.")
-                MonitoringLifecycle.machine.finish()
-                handler.postDelayed({ stopSelf() }, 60_000L)
+                safeRun("Rakshak/Alert", "Could not finish failed emergency alert", Unit) {
+                    try {
+                        AlertState.update(AlertUiState(false, type, 0, dryRun, null, true))
+                        updateNotification("")
+                        handler.postDelayed({ stopSelf() }, 60_000L)
+                    } finally {
+                        MonitoringLifecycle.machine.finish()
+                    }
+                }
             }
           }
         }
@@ -361,15 +502,57 @@ class AlertService : Service() {
 
     private suspend fun awaitPreciseLocation(): android.location.Location? = suspendCancellableCoroutine { continuation ->
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED && ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) { continuation.resume(null); return@suspendCancellableCoroutine }
-        LocationServices.getFusedLocationProviderClient(this).getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, null)
-            .addOnSuccessListener { location -> if (continuation.isActive) continuation.resume(location) }
-            .addOnFailureListener { if (continuation.isActive) continuation.resume(null) }
+        safeRun(
+            tag = "Rakshak/Alert",
+            message = "Could not request precise location",
+            fallback = Unit,
+            onFailure = { tag, message, error ->
+                RakshakLog.error(tag, message, error)
+                if (continuation.isActive) continuation.resume(null)
+            },
+        ) {
+            LocationServices.getFusedLocationProviderClient(this)
+                .getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, null)
+                .addOnSuccessListener { location ->
+                    safeRun("Rakshak/Alert", "Precise-location callback failed", Unit) {
+                        if (continuation.isActive) continuation.resume(location)
+                    }
+                }
+                .addOnFailureListener {
+                    RakshakLog.error("Rakshak/Alert", "Precise location unavailable", it)
+                    if (continuation.isActive) continuation.resume(null)
+                }
+        }
     }
 
     private suspend fun lastKnownLocation(): android.location.Location? = suspendCancellableCoroutine { c ->
-        try { LocationServices.getFusedLocationProviderClient(this).lastLocation.addOnSuccessListener { if (c.isActive) c.resume(it) }.addOnFailureListener { if (c.isActive) c.resume(null) } }
-        catch (_: SecurityException) { c.resume(null) }
+        if (!hasLocationPermission()) {
+            c.resume(null)
+            return@suspendCancellableCoroutine
+        }
+        safeRun(
+            tag = "Rakshak/Alert",
+            message = "Could not request last-known location",
+            fallback = Unit,
+            onFailure = { tag, message, error ->
+                RakshakLog.error(tag, message, error)
+                if (c.isActive) c.resume(null)
+            },
+        ) {
+            LocationServices.getFusedLocationProviderClient(this).lastLocation
+                .addOnSuccessListener { location ->
+                    if (c.isActive) c.resume(location)
+                }
+                .addOnFailureListener {
+                    RakshakLog.error("Rakshak/Alert", "Last-known location unavailable", it)
+                    if (c.isActive) c.resume(null)
+                }
+        }
     }
+
+    private fun hasLocationPermission(): Boolean =
+        ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
     private fun createMessage(profile: MedicalProfile, trigger: TriggerType, location: android.location.Location?): String {
         val whenText = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
@@ -412,6 +595,8 @@ class AlertService : Service() {
             }
             lastSentAt = System.currentTimeMillis()
             return true
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             val reason = when (e) {
                 is SecurityException -> "Failed: allow SMS permission in Settings"
@@ -438,6 +623,10 @@ class AlertService : Service() {
             if (System.currentTimeMillis() - began > 10 * 60_000L) { scope.launch { (application as RakshakApplication).database.dao().updateDelivery(rowId, "Failed: check SIM service or balance") }; return }
                 scope.launch {
                     try {
+                        if (ContextCompat.checkSelfPermission(this@AlertService, Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) {
+                            (application as RakshakApplication).database.dao().updateDelivery(rowId, "Failed: allow SMS permission in Settings")
+                            return@launch
+                        }
                         val manager = SimResolver.smsManager(this@AlertService, settings.simSubscriptionId)
                         val parts = manager.divideMessage(message)
                         SmsPartTracker.begin(rowId, parts.size)
@@ -448,7 +637,12 @@ class AlertService : Service() {
                             delivered += statusPending(rowId, "delivered", index + 100)
                         }
                         manager.sendMultipartTextMessage(contact.number, null, parts, sent, delivered)
-                    } catch (_: Exception) { handler.postDelayed(retry, 15_000L) }
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (error: Exception) {
+                        RakshakLog.error("Rakshak/Alert", "SMS retry failed", error)
+                        handler.postDelayed(retry, 15_000L)
+                    }
                 }
             }
         }
@@ -457,60 +651,80 @@ class AlertService : Service() {
 
     private suspend fun sendReverseAddress(profile: MedicalProfile, contacts: List<EmergencyContact>, location: android.location.Location?, settings: RakshakSettings) {
         if (location == null || !Geocoder.isPresent() || contacts.isEmpty()) return
-        try {
+        safeRunSuspend("Rakshak/Alert", "Reverse geocoding failed", Unit) {
             @Suppress("DEPRECATION") val address = withTimeoutOrNull(5_000L) { Geocoder(this@AlertService, Locale.getDefault()).getFromLocation(location.latitude, location.longitude, 1)?.firstOrNull()?.getAddressLine(0) }
             if (!address.isNullOrBlank()) sendSimpleSms(contacts, "Nearest address: $address.", settings)
-        } catch (_: Exception) { }
+        }
     }
 
     private fun sendSimpleSms(contacts: List<EmergencyContact>, body: String, settings: RakshakSettings) {
         if (dryRun || ContextCompat.checkSelfPermission(this, Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) return
-        contacts.forEach { c -> runCatching { SimResolver.smsManager(this, settings.simSubscriptionId).sendTextMessage(c.number, null, body, null, null) } }
+        contacts.forEach { contact ->
+            safeRun("Rakshak/Alert", "Address update SMS failed", Unit) {
+                SimResolver.smsManager(this, settings.simSubscriptionId).sendTextMessage(contact.number, null, body, null, null)
+            }
+        }
     }
 
     private fun placeEmergencyCall(number: String) {
-        try {
+        safeRun("Rakshak/Alert", "Could not open dialer", Unit) {
             val dial = Intent(Intent.ACTION_DIAL, android.net.Uri.parse("tel:$number")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             startActivity(dial)
             RakshakLog.alert("Opened dialer for $number. User must press Call.")
-        } catch (error: Exception) {
-            RakshakLog.error("Rakshak/Alert", "Could not open dialer", error)
         }
     }
 
     private fun scheduleFollowUp(settings: RakshakSettings, initial: android.location.Location?) {
         if (updatesStopped || dryRun || System.currentTimeMillis() - startedAt > 10 * 60_000L) return
-        followUpRunnable = object : Runnable {
+        val runnable = object : Runnable {
             override fun run() {
+                safeRun("Rakshak/Alert", "Location follow-up failed", Unit) {
                 if (updatesStopped || dryRun || System.currentTimeMillis() - startedAt > 10 * 60_000L) {
                     MonitoringLifecycle.machine.finish()
-                    return
+                    return@safeRun
                 }
-                val client = LocationServices.getFusedLocationProviderClient(this@AlertService)
                 val fine = ContextCompat.checkSelfPermission(this@AlertService, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
                 val coarse = ContextCompat.checkSelfPermission(this@AlertService, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
                 if (!fine && !coarse) {
                     scheduleFollowUp(settings, initial)
-                    return
+                    return@safeRun
                 }
-                client.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, null).addOnSuccessListener { now ->
-                    val previous = lastLocation ?: initial
-                    if (now != null && (previous == null || previous.distanceTo(now) > 25f)) {
-                        val message = "Update ${SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())}: https://maps.google.com/?q=${now.latitude},${now.longitude} (~${now.accuracy.toInt()} m)"
-                        scope.launch {
-                            val latest = (application as RakshakApplication).preferences.settings.first()
-                            if (latest.testMode) return@launch
-                            (application as RakshakApplication).database.dao().getContacts().forEach {
-                                runCatching { SimResolver.smsManager(this@AlertService, latest.simSubscriptionId).sendTextMessage(it.number, null, message, null, null) }
+                val client = LocationServices.getFusedLocationProviderClient(this@AlertService)
+                client.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, null)
+                    .addOnSuccessListener { now ->
+                        safeRun("Rakshak/Alert", "Location follow-up callback failed", Unit) {
+                            val previous = lastLocation ?: initial
+                            if (now != null && (previous == null || previous.distanceTo(now) > 25f)) {
+                                val message = "Update ${SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())}: https://maps.google.com/?q=${now.latitude},${now.longitude} (~${now.accuracy.toInt()} m)"
+                                scope.launch {
+                                    safeRunSuspend("Rakshak/Alert", "Location update SMS step failed", Unit) {
+                                        val latest = (application as RakshakApplication).preferences.settings.first()
+                                        if (!latest.testMode) {
+                                            (application as RakshakApplication).database.dao().getContacts().forEach { contact ->
+                                                if (ContextCompat.checkSelfPermission(this@AlertService, Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED) {
+                                                    safeRun("Rakshak/Alert", "Location update SMS failed", Unit) {
+                                                        SimResolver.smsManager(this@AlertService, latest.simSubscriptionId)
+                                                            .sendTextMessage(contact.number, null, message, null, null)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                lastLocation = now
                             }
+                            scheduleFollowUp(settings, now ?: initial)
                         }
-                        lastLocation = now
                     }
-                    scheduleFollowUp(settings, now ?: initial)
-                }.addOnFailureListener { scheduleFollowUp(settings, initial) }
+                    .addOnFailureListener {
+                        RakshakLog.error("Rakshak/Alert", "Location follow-up unavailable", it)
+                        scheduleFollowUp(settings, initial)
+                    }
+                }
             }
         }
-        handler.postDelayed(followUpRunnable!!, settings.locationInterval * 1_000L)
+        followUpRunnable = runnable
+        handler.postDelayed(runnable, settings.locationInterval * 1_000L)
     }
 
     private fun cancelAlert() {
@@ -521,7 +735,11 @@ class AlertService : Service() {
         val am = getSystemService(ALARM_SERVICE) as AlarmManager
         am.cancel(PendingIntent.getBroadcast(this, 501, Intent(this, AlertAlarmReceiver::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
         scope.launch { (application as RakshakApplication).database.dao().log(AlertEvent(triggerType = type.name, outcome = "cancelled")) }
-        if (type == TriggerType.FREE_FALL) startService(Intent(this, com.rakshak.monitoring.MonitoringService::class.java).setAction(com.rakshak.monitoring.MonitoringService.ACTION_FREE_FALL_CANCELLED))
+        if (type == TriggerType.FREE_FALL) {
+            safeRun("Rakshak/Alert", "Could not return monitoring to its prior state", Unit) {
+                startService(Intent(this, com.rakshak.monitoring.MonitoringService::class.java).setAction(com.rakshak.monitoring.MonitoringService.ACTION_FREE_FALL_CANCELLED))
+            }
+        }
         releaseWakeLock()
         MonitoringLifecycle.machine.finish()
         AlertState.update(AlertUiState(false, type, 0, dryRun, null, true))
@@ -546,7 +764,7 @@ class AlertService : Service() {
         val stopUpdates = PendingIntent.getService(this, 503, Intent(this, AlertService::class.java).setAction(ACTION_STOP_UPDATES), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val call = PendingIntent.getActivity(this, 504, Intent(Intent.ACTION_DIAL, android.net.Uri.parse("tel:$emergencyNumber")), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val fullScreenAllowed = Build.VERSION.SDK_INT < 34 || runCatching { getSystemService(NotificationManager::class.java).canUseFullScreenIntent() }.getOrDefault(false)
-        val builder = NotificationCompat.Builder(this, CHANNEL).setSmallIcon(com.rakshak.R.drawable.ic_stat_rakshak).setColor(com.rakshak.ui.theme.AlertRed.toArgb())
+        val builder = NotificationCompat.Builder(this, CHANNEL).setSmallIcon(com.rakshak.R.drawable.ic_stat_rakshak).setColor(com.rakshak.ui.theme.MachaColors.forContext(this).error.toArgb())
             .setContentTitle(notificationText()).setContentText(text).setCategory(NotificationCompat.CATEGORY_ALARM)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC).setOngoing(true)
             .addAction(0, "Call emergency services", call)
@@ -556,10 +774,30 @@ class AlertService : Service() {
     }
 
     private fun updateNotification(seconds: Int) = updateNotification("Sending help in $seconds seconds")
-    private fun updateNotification(text: String) { getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, buildNotification(text)) }
+    private fun updateNotification(text: String) {
+        safeRun("Rakshak/Alert", "Could not update alert notification", Unit) {
+            getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, buildNotification(text))
+        }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
-    override fun onDestroy() { handler.removeCallbacksAndMessages(null); followUpRunnable?.let { handler.removeCallbacks(it) }; followUpRunnable = null; stopSignals(); releaseWakeLock(); tts?.stop(); tts?.shutdown(); scope.cancel(); if (MonitoringLifecycle.machine.state() != MonitoringState.MONITORING) MonitoringLifecycle.machine.finish(); super.onDestroy() }
+    override fun onDestroy() {
+        try {
+            safeRun("Rakshak/Alert", "Could not remove alert callbacks", Unit) { handler.removeCallbacksAndMessages(null) }
+            safeRun("Rakshak/Alert", "Could not remove location follow-up callback", Unit) {
+                followUpRunnable?.let { handler.removeCallbacks(it) }
+                followUpRunnable = null
+            }
+            safeRun("Rakshak/Alert", "Could not stop alert signals", Unit) { stopSignals() }
+            safeRun("Rakshak/Alert", "Could not release alert wake lock", Unit) { releaseWakeLock() }
+            safeRun("Rakshak/Alert", "Could not stop alert voice prompt", Unit) { tts?.stop() }
+            safeRun("Rakshak/Alert", "Could not shut down alert voice prompt", Unit) { tts?.shutdown() }
+        } finally {
+            scope.cancel()
+            if (MonitoringLifecycle.machine.state() != MonitoringState.MONITORING) MonitoringLifecycle.machine.finish()
+            super.onDestroy()
+        }
+    }
 
     companion object {
         const val ACTION_START = "com.rakshak.alerts.START"
@@ -577,17 +815,33 @@ class AlertService : Service() {
 
 class AlertAlarmReceiver : android.content.BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
-        val svc = Intent(context, AlertService::class.java).setAction(AlertService.ACTION_SEND)
-        ContextCompat.startForegroundService(context, svc)
+        safeRun("Rakshak/Alert", "Countdown alarm receiver failed", Unit) {
+            val svc = Intent(context, AlertService::class.java).setAction(AlertService.ACTION_SEND)
+            SafeServiceStarter.startForegroundService(context, svc, "countdown alarm") {
+                MonitoringRecovery.postRestartNotice(context)
+            }
+        }
     }
 }
 
 class SmsStatusReceiver : android.content.BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        val id = intent.getLongExtra("row_id", -1L)
-        val kind = intent.getStringExtra("status") ?: return
-        val success = resultCode == android.app.Activity.RESULT_OK
-        val status = if (kind == "delivered") SmsPartTracker.onDelivered(id, success) else SmsPartTracker.onSent(id, success)
-        if (status != null) kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch { (context.applicationContext as RakshakApplication).database.dao().updateDelivery(id, status) }
+        safeRun("Rakshak/Alert", "SMS status receiver failed", Unit) {
+            val id = intent.getLongExtra("row_id", -1L)
+            if (id < 0L) return@safeRun
+            val kind = intent.getStringExtra("status") ?: return@safeRun
+            val success = resultCode == android.app.Activity.RESULT_OK
+            val status = if (kind == "delivered") SmsPartTracker.onDelivered(id, success) else SmsPartTracker.onSent(id, success)
+            if (status != null) {
+                val handler = CoroutineExceptionHandler { _, error ->
+                    RakshakLog.error("Rakshak/Alert", "Could not persist SMS status", error)
+                }
+                kotlinx.coroutines.CoroutineScope(SupervisorJob() + Dispatchers.IO + handler).launch {
+                    safeRunSuspend("Rakshak/Alert", "Could not persist SMS status", Unit) {
+                        (context.applicationContext as RakshakApplication).database.dao().updateDelivery(id, status)
+                    }
+                }
+            }
+        }
     }
 }

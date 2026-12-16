@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="macha_background">#0E0E0D</color>
+    <color name="macha_surface">#171716</color>
+    <color name="macha_surface2">#20201E</color>
+    <color name="macha_border">#2D2C2A</color>
+    <color name="macha_text">#F5F1EA</color>
+    <color name="macha_muted">#918D86</color>
+    <color name="macha_primary">#FF5C33</color>
+    <color name="macha_secondary">#2F7BFF</color>
+    <color name="macha_highlight">#FFE14D</color>
+    <color name="macha_success">#4CC9F0</color>
+    <color name="macha_error">#E8261C</color>
+    <color name="macha_ripple">#33FF5C33</color>
+    <color name="ic_launcher_background">#0E0E0D</color>
+    <color name="ic_launcher_ink">#0E0E0D</color>
+</resources>

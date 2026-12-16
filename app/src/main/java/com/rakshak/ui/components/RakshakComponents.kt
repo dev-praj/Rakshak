@@ -38,7 +38,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
-import com.rakshak.ui.theme.GrapeMatcha
+import com.rakshak.ui.theme.MachaTheme
 import com.rakshak.ui.theme.MinTouchDp
 import com.rakshak.ui.theme.PressScale
 import com.rakshak.ui.theme.rakshakSnapSpring
@@ -49,7 +49,7 @@ fun RakshakScreenBackground(content: @Composable () -> Unit) {
     Box(
         Modifier
             .fillMaxSize()
-            .background(GrapeMatcha.colors.background),
+            .background(MachaTheme.colors.background),
     ) { content() }
 }
 
@@ -58,11 +58,12 @@ fun StickerCard(
     modifier: Modifier = Modifier,
     content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
 ) {
-    val colors = GrapeMatcha.colors
+    val colors = MachaTheme.colors
     Card(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
-        colors = CardDefaults.cardColors(containerColor = colors.panel),
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = colors.surface),
+        border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
     ) {
         Column(Modifier.padding(16.dp), content = content)
@@ -79,7 +80,7 @@ fun RakshakTextField(
     isError: Boolean = false,
     supportingText: (@Composable () -> Unit)? = null,
 ) {
-    val colors = GrapeMatcha.colors
+    val colors = MachaTheme.colors
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
@@ -88,20 +89,20 @@ fun RakshakTextField(
         isError = isError,
         singleLine = singleLine,
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(10.dp),
         colors = OutlinedTextFieldDefaults.colors(
-            focusedContainerColor = colors.panel,
-            unfocusedContainerColor = colors.panel,
-            focusedTextColor = colors.onBackground,
-            unfocusedTextColor = colors.onBackground,
-            focusedLabelColor = colors.grape,
+            focusedContainerColor = colors.surface,
+            unfocusedContainerColor = colors.surface,
+            focusedTextColor = colors.text,
+            unfocusedTextColor = colors.text,
+            focusedLabelColor = colors.secondary,
             unfocusedLabelColor = colors.muted,
-            focusedBorderColor = colors.grape,
-            unfocusedBorderColor = colors.outline,
-            cursorColor = colors.grape,
-            errorBorderColor = colors.cherry,
-            errorLabelColor = colors.cherry,
-            errorCursorColor = colors.cherry,
+            focusedBorderColor = colors.primary,
+            unfocusedBorderColor = colors.border,
+            cursorColor = colors.primary,
+            errorBorderColor = colors.error,
+            errorLabelColor = colors.error,
+            errorCursorColor = colors.error,
         ),
     )
 }
@@ -128,9 +129,9 @@ fun PrimaryPillButton(
     content: Color? = null,
     haptic: Boolean = true,
 ) {
-    val palette = GrapeMatcha.colors
-    val containerColor = container ?: palette.hotMagenta
-    val contentColor = content ?: palette.onHotMagenta
+    val palette = MachaTheme.colors
+    val containerColor = container ?: palette.primary
+    val contentColor = content ?: palette.primaryText
     val haptics = LocalHapticFeedback.current
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
@@ -150,7 +151,7 @@ fun PrimaryPillButton(
             .fillMaxWidth()
             .height(MinTouchDp.dp)
             .scale(scale),
-        shape = RoundedCornerShape(percent = 50),
+        shape = RoundedCornerShape(12.dp),
         colors = ButtonDefaults.buttonColors(
             containerColor = containerColor,
             contentColor = contentColor,
@@ -165,7 +166,7 @@ fun PrimaryPillButton(
 
 @Composable
 fun TonalPillButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val colors = GrapeMatcha.colors
+    val colors = MachaTheme.colors
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
     val scale by animateFloatAsState(
@@ -177,8 +178,8 @@ fun TonalPillButton(text: String, onClick: () -> Unit, modifier: Modifier = Modi
         onClick = onClick,
         interactionSource = source,
         modifier = modifier.height(MinTouchDp.dp).scale(scale),
-        shape = RoundedCornerShape(percent = 50),
-        colors = ButtonDefaults.textButtonColors(contentColor = colors.grape),
+        shape = RoundedCornerShape(10.dp),
+        colors = ButtonDefaults.textButtonColors(contentColor = colors.secondary),
     ) {
         Text(text)
     }
@@ -190,7 +191,7 @@ fun RakshakSwitch(
     onCheckedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val colors = GrapeMatcha.colors
+    val colors = MachaTheme.colors
     val haptics = LocalHapticFeedback.current
     val thumbOffset by animateDpAsState(
         targetValue = if (checked) 22.dp else 2.dp,
@@ -217,15 +218,15 @@ fun RakshakSwitch(
                 .height(32.dp)
                 .scale(scaleX = stretch, scaleY = 1f)
                 .clip(RoundedCornerShape(percent = 50))
-                .background(if (checked) colors.matcha else colors.outline),
+                .background(if (checked) colors.tertiary else colors.border),
         )
         Box(
             Modifier
                 .offset(x = thumbOffset)
                 .size(28.dp)
                 .clip(CircleShape)
-                .background(if (checked) colors.onMatcha else colors.panel)
-                .border(1.dp, colors.outline.copy(alpha = 0.4f), CircleShape),
+                .background(if (checked) colors.onTertiary else colors.surface)
+                .border(1.dp, colors.border, CircleShape),
         )
     }
 }

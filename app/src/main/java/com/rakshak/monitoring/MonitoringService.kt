@@ -36,6 +36,7 @@ import com.rakshak.detection.DetectorConfig
 import com.rakshak.alerts.AlertController
 import com.rakshak.detection.TriggerType
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -45,6 +46,17 @@ import kotlinx.coroutines.launch
 import androidx.compose.ui.graphics.toArgb
 
 class MonitoringService : Service(), SensorEventListener {
+    private data class SensorSample(
+        val timeMs: Long,
+        val magnitude: Float,
+        val gyro: Float,
+        val speed: Float?,
+        val inVehicle: Boolean,
+        val nearDesk: Boolean,
+        val resetGeneration: Long,
+        val monitoring: Boolean,
+    )
+
     private val serviceStartedAt = android.os.SystemClock.elapsedRealtime()
     private lateinit var sensorManager: SensorManager
     private var accelerometer: Sensor? = null
@@ -55,7 +67,10 @@ class MonitoringService : Service(), SensorEventListener {
     @Volatile private var detectorConfig = DetectorConfig()
     @Volatile private var testMode = false
     private var accelerometerMaxG: Float? = null
-    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val serviceExceptionHandler = CoroutineExceptionHandler { _, error ->
+        RakshakLog.error("Rakshak/Service", "Monitoring service coroutine failed", error)
+    }
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + serviceExceptionHandler)
     private var sensorThread: HandlerThread? = null
     private var sensorHandler: android.os.Handler? = null
     private val detectedEvents = Channel<com.rakshak.detection.DetectionEvent>(8)
@@ -72,43 +87,63 @@ class MonitoringService : Service(), SensorEventListener {
 
     override fun onCreate() {
         super.onCreate()
-        createChannel()
+        if (!safeRun("Rakshak/Service", "Could not create monitoring notification channel", false) {
+                createChannel()
+                true
+            }
+        ) {
+            stopRequested = true
+            MonitoringStarter.clearMonitoring(this, "Monitoring notification channel unavailable")
+            stopSelf()
+            return
+        }
         if (!enterForeground()) return
-        acquireMonitoringWakeLock()
-        sensorManager = getSystemService(SENSOR_SERVICE) as SensorManager
-        accelerometer = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
-        gyroscope = sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
-        accelerometerMaxG = accelerometer?.maximumRange?.div(SensorManager.GRAVITY_EARTH)
-        RakshakLog.detector("Accelerometer range=${accelerometerMaxG?.let { "%.1f".format(it) } ?: "unknown"} g")
-        sensorThread = HandlerThread("RakshakSensorSampling").apply { start() }
-        sensorHandler = android.os.Handler(sensorThread!!.looper)
-        registerSensors()
-        configureDetection()
-        consumeDetectedEvents()
-        startHeartbeat()
-        startLocationSampling()
-        startActivityRecognition()
+        val initialized = safeRun("Rakshak/Service", "Monitoring service initialization failed", false) {
+            acquireMonitoringWakeLock()
+            sensorManager = getSystemService(SENSOR_SERVICE) as SensorManager
+            accelerometer = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+            gyroscope = sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
+            accelerometerMaxG = accelerometer?.maximumRange?.div(SensorManager.GRAVITY_EARTH)
+            RakshakLog.detector("Accelerometer range=${accelerometerMaxG?.let { "%.1f".format(it) } ?: "unknown"} g")
+            sensorThread = HandlerThread("RakshakSensorSampling").apply { start() }
+            sensorHandler = sensorThread?.looper?.let { android.os.Handler(it) }
+            registerSensors()
+            configureDetection()
+            consumeDetectedEvents()
+            startHeartbeat()
+            startLocationSampling()
+            startActivityRecognition()
+            true
+        }
+        if (!initialized) {
+            stopRequested = true
+            MonitoringStarter.clearMonitoring(this, "Monitoring service initialization failed")
+            MonitoringRecovery.postRestartNotice(this)
+            stopSelf()
+        }
     }
 
     private fun enterForeground(): Boolean {
-        val locationGranted = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED || ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val locationGranted = hasLocationPermission()
         val healthGranted = ContextCompat.checkSelfPermission(this, Manifest.permission.ACTIVITY_RECOGNITION) == PackageManager.PERMISSION_GRANTED
         return try {
             if (Build.VERSION.SDK_INT >= 29) {
                 val type = (if (healthGranted) ServiceInfo.FOREGROUND_SERVICE_TYPE_HEALTH else 0) or if (locationGranted) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0
                 if (Build.VERSION.SDK_INT >= 34 && type == 0) {
                     RakshakLog.service("Cannot start monitoring: location or activity permission required on this Android version")
-                    MonitoringRecovery.postRestartNotice(this, "Allow Location or Activity permission so Rakshak can keep monitoring.")
+                    MonitoringRecovery.postRestartNotice(this)
+                    MonitoringStarter.clearMonitoring(this, "No eligible foreground-service type permission")
                     stopSelf()
                     return false
                 }
-                if (type == 0) startForeground(NOTIFICATION_ID, notification())
-                else startForeground(NOTIFICATION_ID, notification(), type)
+                startForeground(NOTIFICATION_ID, notification(), type)
             } else startForeground(NOTIFICATION_ID, notification())
             true
         } catch (error: Exception) {
             RakshakLog.error("Rakshak/Service", "Could not enter foreground monitoring", error)
-            MonitoringRecovery.postRestartNotice(this, "Rakshak could not start monitoring. Check app permissions, then tap to restart.")
+            MonitoringRecovery.postRestartNotice(this)
+            MonitoringStarter.clearMonitoring(this, "Monitoring foreground start failed")
+            stopRequested = true
             stopSelf()
             false
         }
@@ -141,7 +176,7 @@ class MonitoringService : Service(), SensorEventListener {
         }
         val accelerometerReady = register(accelerometer, "Accelerometer")
         register(gyroscope, "Gyroscope")
-        if (!accelerometerReady) MonitoringRecovery.postRestartNotice(this, "Rakshak could not read the accelerometer. Check this phone's sensor settings, then tap to restart.")
+        if (!accelerometerReady) MonitoringRecovery.postRestartNotice(this)
     }
 
     private fun configureDetection() {
@@ -191,30 +226,43 @@ class MonitoringService : Service(), SensorEventListener {
     }
 
     private fun startLocationSampling() {
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED &&
-            ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) return
+        if (!hasLocationPermission()) return
         val client = com.google.android.gms.location.LocationServices.getFusedLocationProviderClient(this)
         val request = LocationRequest.Builder(Priority.PRIORITY_BALANCED_POWER_ACCURACY, 3_000L).setMinUpdateIntervalMillis(1_500L).build()
-        locationCallback = object : LocationCallback() {
-            override fun onLocationResult(result: LocationResult) { currentSpeed = result.lastLocation?.let { if (it.hasSpeed()) it.speed * 3.6f else 0f } }
+        val callback = object : LocationCallback() {
+            override fun onLocationResult(result: LocationResult) {
+                safeRun("Rakshak/Service", "Location callback failed", Unit) {
+                    currentSpeed = result.lastLocation?.let { if (it.hasSpeed()) it.speed * 3.6f else 0f }
+                }
+            }
         }
-        try { client.requestLocationUpdates(request, locationCallback!!, mainHandler.looper) } catch (_: SecurityException) { }
+        locationCallback = callback
+        safeRun("Rakshak/Service", "Location updates could not start", Unit) {
+            client.requestLocationUpdates(request, callback, mainHandler.looper)
+        }
     }
+
+    private fun hasLocationPermission(): Boolean =
+        ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
     private fun startActivityRecognition() {
         if (Build.VERSION.SDK_INT >= 29 && ContextCompat.checkSelfPermission(this, Manifest.permission.ACTIVITY_RECOGNITION) != PackageManager.PERMISSION_GRANTED) return
         activityClient = ActivityRecognition.getClient(this)
         val intent = Intent(this, VehicleActivityReceiver::class.java)
         val pending = PendingIntent.getBroadcast(this, 401, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        try { activityClient?.requestActivityUpdates(5_000L, pending) } catch (_: SecurityException) { }
+        safeRun("Rakshak/Service", "Activity recognition updates could not start", Unit) {
+            activityClient?.requestActivityUpdates(5_000L, pending)
+        }
     }
 
     override fun onSensorChanged(event: SensorEvent) {
+        val sample = safeRun<SensorSample?>("Rakshak/Detector", "Sensor callback failed", null) {
         if (event.sensor.type == Sensor.TYPE_GYROSCOPE) {
             latestGyro = kotlin.math.sqrt(event.values.sumOf { it.toDouble() * it }.toFloat())
-            return
+            return@safeRun null
         }
-        if (event.sensor.type != Sensor.TYPE_ACCELEROMETER) return
+        if (event.sensor.type != Sensor.TYPE_ACCELEROMETER) return@safeRun null
         sensorSampleCount++
         val nowElapsed = android.os.SystemClock.elapsedRealtime()
         if (lastAccelerometerNanos != 0L) {
@@ -239,30 +287,48 @@ class MonitoringService : Service(), SensorEventListener {
         val t = event.timestamp / 1_000_000L
         val magnitude = kotlin.math.sqrt(event.values.sumOf { it.toDouble() * it }.toFloat()) / SensorManager.GRAVITY_EARTH
         SensorStream.push(magnitude)
-        if (MonitoringLifecycle.machine.state() != MonitoringState.MONITORING) return
-        val generation = MonitoringLifecycle.machine.resetGeneration
-        if (generation != lastResetGeneration) {
-            lastResetGeneration = generation
-            engine = DetectionEngine(detectorConfig, t)
+        val nearDesk = magnitude in com.rakshak.detection.DetectorThresholds.DESK_MIN_G..com.rakshak.detection.DetectorThresholds.DESK_MAX_G && latestGyro < com.rakshak.detection.DetectorThresholds.DESK_MAX_GYRO
+        SensorSample(
+            timeMs = t,
+            magnitude = magnitude,
+            gyro = latestGyro,
+            speed = currentSpeed,
+            inVehicle = VehicleState.inVehicle,
+            nearDesk = nearDesk,
+            resetGeneration = MonitoringLifecycle.machine.resetGeneration,
+            monitoring = MonitoringLifecycle.machine.state() == MonitoringState.MONITORING,
+        )
+        }
+        if (sample == null || !sample.monitoring) return
+        if (sample.resetGeneration != lastResetGeneration) {
+            lastResetGeneration = sample.resetGeneration
+            engine = DetectionEngine(detectorConfig, sample.timeMs)
             SensorStream.reset()
             RakshakLog.detector("Detector buffers reset after alert")
         }
-        val nearDesk = magnitude in com.rakshak.detection.DetectorThresholds.DESK_MIN_G..com.rakshak.detection.DetectorThresholds.DESK_MAX_G && latestGyro < com.rakshak.detection.DetectorThresholds.DESK_MAX_GYRO
-        val events = engine.sample(t, magnitude, latestGyro, currentSpeed, VehicleState.inVehicle, nearDesk)
+        val events = engine.sample(
+            sample.timeMs,
+            sample.magnitude,
+            sample.gyro,
+            sample.speed,
+            sample.inVehicle,
+            sample.nearDesk,
+        )
         events.forEach { detectedEvents.trySend(it) }
     }
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        return safeRun("Rakshak/Service", "Monitoring service command failed", START_NOT_STICKY) {
         if (intent?.action == ACTION_STOP) {
             stopRequested = true
             serviceScope.launch { (application as RakshakApplication).preferences.setMonitoring(false); releaseMonitoringWakeLock(); stopSelf() }
-            return START_NOT_STICKY
+            return@safeRun START_NOT_STICKY
         }
         if (intent?.action == ACTION_FREE_FALL_CANCELLED) {
             sensorHandler?.post { engine.recordCancelledFreeFall(android.os.SystemClock.elapsedRealtime()) }
-            return START_STICKY
+            return@safeRun START_STICKY
         }
 
         if (intent == null) {
@@ -273,7 +339,10 @@ class MonitoringService : Service(), SensorEventListener {
                 if (!enabled) stopSelf(startId)
             }
         }
-        return START_STICKY
+        START_STICKY
+        }.also {
+            if (it == START_NOT_STICKY && intent?.action != ACTION_STOP) stopSelf(startId)
+        }
     }
 
     private fun acquireMonitoringWakeLock() {
@@ -302,20 +371,35 @@ class MonitoringService : Service(), SensorEventListener {
 
     override fun onDestroy() {
         RakshakLog.service("Monitoring service destroyed; requestedStop=$stopRequested enabled=$monitoringEnabled")
-        releaseMonitoringWakeLock()
-        if (::sensorManager.isInitialized) sensorManager.unregisterListener(this)
-        sensorThread?.quitSafely()
-        sensorThread = null
-        sensorHandler = null
-        locationCallback?.let { com.google.android.gms.location.LocationServices.getFusedLocationProviderClient(this).removeLocationUpdates(it) }
-        activityClient?.let {
-            val pi = PendingIntent.getBroadcast(this, 401, Intent(this, VehicleActivityReceiver::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-            it.removeActivityUpdates(pi)
+        try {
+            safeRun("Rakshak/Service", "Could not release monitoring wake lock", Unit) { releaseMonitoringWakeLock() }
+            safeRun("Rakshak/Service", "Could not unregister sensor listeners", Unit) {
+                if (::sensorManager.isInitialized) sensorManager.unregisterListener(this)
+            }
+            safeRun("Rakshak/Service", "Could not stop sensor thread", Unit) {
+                sensorThread?.quitSafely()
+                sensorThread = null
+                sensorHandler = null
+            }
+            safeRun("Rakshak/Service", "Could not remove location updates", Unit) {
+                locationCallback?.let {
+                    com.google.android.gms.location.LocationServices.getFusedLocationProviderClient(this).removeLocationUpdates(it)
+                }
+                locationCallback = null
+            }
+            safeRun("Rakshak/Service", "Could not remove activity-recognition updates", Unit) {
+                activityClient?.let {
+                    val pi = PendingIntent.getBroadcast(this, 401, Intent(this, VehicleActivityReceiver::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+                    it.removeActivityUpdates(pi)
+                }
+                activityClient = null
+            }
+        } finally {
+            serviceScope.cancel()
+            detectedEvents.close()
+            if (monitoringEnabled && !stopRequested) MonitoringRecovery.scheduleRestart(this, 5_000L, countAsCrash = false)
+            super.onDestroy()
         }
-        serviceScope.cancel()
-        detectedEvents.close()
-        if (monitoringEnabled && !stopRequested) MonitoringRecovery.scheduleRestart(this, 5_000L, countAsCrash = false)
-        super.onDestroy()
     }
 
     private fun createChannel() {
@@ -327,7 +411,7 @@ class MonitoringService : Service(), SensorEventListener {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         return NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(com.rakshak.R.drawable.ic_stat_rakshak)
-            .setColor(com.rakshak.ui.theme.Ultraviolet.toArgb())
+            .setColor(com.rakshak.ui.theme.MachaColors.forContext(this).success.toArgb())
             .setContentTitle("Rakshak is monitoring")
             .setContentText("Fall and crash monitoring is active.")
             .setContentIntent(open)
@@ -348,8 +432,10 @@ class MonitoringService : Service(), SensorEventListener {
 
 class VehicleActivityReceiver : android.content.BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        val result = com.google.android.gms.location.ActivityRecognitionResult.extractResult(intent)
-        VehicleState.inVehicle = result?.mostProbableActivity?.type == com.google.android.gms.location.DetectedActivity.IN_VEHICLE
+        safeRun("Rakshak/Service", "Activity recognition receiver failed", Unit) {
+            val result = com.google.android.gms.location.ActivityRecognitionResult.extractResult(intent)
+            VehicleState.inVehicle = result?.mostProbableActivity?.type == com.google.android.gms.location.DetectedActivity.IN_VEHICLE
+        }
     }
 }
 
@@ -357,12 +443,18 @@ class BootReceiver : android.content.BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
         val pending = goAsync()
-        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+        val exceptionHandler = CoroutineExceptionHandler { _, error ->
+            RakshakLog.error("Rakshak/Service", "Boot recovery coroutine failed", error)
+        }
+        CoroutineScope(SupervisorJob() + Dispatchers.IO + exceptionHandler).launch {
             try {
-                val settings = (context.applicationContext as RakshakApplication).preferences.settings.first()
-                if (settings.monitoring) MonitoringStarter.start(context, "boot completed")
-            } catch (error: Exception) { RakshakLog.error("Rakshak/Service", "Boot recovery failed", error) }
-            pending.finish()
+                safeRunSuspend("Rakshak/Service", "Boot recovery failed", Unit) {
+                    val settings = (context.applicationContext as RakshakApplication).preferences.settings.first()
+                    if (settings.monitoring) MonitoringStarter.start(context, "boot completed")
+                }
+            } finally {
+                pending.finish()
+            }
         }
     }
 }

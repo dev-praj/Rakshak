@@ -51,6 +51,6 @@ private fun icon(name: String, path: String): ImageVector {
         viewportWidth = 256f,
         viewportHeight = 256f,
     ).apply {
-        addPath(pathData = nodes, fill = SolidColor(com.rakshak.ui.theme.MidnightPlum))
+        addPath(pathData = nodes, fill = SolidColor(Color.Black))
     }.build()
 }

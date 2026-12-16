@@ -8,11 +8,11 @@ import android.content.Context
 import android.content.Intent
 import android.app.Activity
 import android.os.Build
-import androidx.core.content.ContextCompat
 import com.rakshak.detection.TriggerType
 import com.rakshak.monitoring.MonitoringLifecycle
 import com.rakshak.monitoring.RakshakLog
 import com.rakshak.monitoring.MonitoringRecovery
+import com.rakshak.monitoring.SafeServiceStarter
 
 object AlertController {
     fun begin(context: Context, type: TriggerType, dryRun: Boolean, launchActivity: Boolean = false): Boolean {
@@ -20,17 +20,23 @@ object AlertController {
             RakshakLog.alert("DIAG_TRIGGER_REJECTED type=${type.name} state=${MonitoringLifecycle.machine.state()} stateAgeMs=${MonitoringLifecycle.machine.enteredDuration()}")
             return false
         }
-        ensureChannel(context)
+        if (!com.rakshak.monitoring.safeRun("Rakshak/Alert", "Could not create alert notification channel", false) {
+                ensureChannel(context)
+                true
+            }
+        ) {
+            MonitoringLifecycle.machine.finish()
+            return false
+        }
         val intent = Intent(context, AlertService::class.java).setAction(AlertService.ACTION_START)
             .putExtra(AlertService.EXTRA_TYPE, type.name).putExtra(AlertService.EXTRA_DRY_RUN, dryRun)
-        val started = try {
-            ContextCompat.startForegroundService(context, intent)
-            true
-        } catch (error: Exception) {
+        val started = SafeServiceStarter.startForegroundService(
+            context,
+            intent,
+            "emergency alert",
+        ) {
             MonitoringLifecycle.machine.finish()
-            RakshakLog.error("Rakshak/Alert", "Alert service could not start", error)
-            MonitoringRecovery.postRestartNotice(context, "Emergency alert could not start. Open Rakshak and check notifications and permissions.")
-            false
+            MonitoringRecovery.postRestartNotice(context)
         }
         if (started && launchActivity && context is Activity) {
             runCatching { context.startActivity(Intent(context, CountdownActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)) }

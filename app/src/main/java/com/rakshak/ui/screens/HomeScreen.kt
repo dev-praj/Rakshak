@@ -1,30 +1,32 @@
 package com.rakshak.ui.screens
 
 import android.content.Intent
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.Canvas
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -36,20 +38,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import com.rakshak.ui.theme.RakshakTheme
-import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.currentStateAsState
-import androidx.lifecycle.repeatOnLifecycle
 import com.rakshak.BuildConfig
 import com.rakshak.RakshakApplication
 import com.rakshak.alerts.AlertController
@@ -59,23 +56,23 @@ import com.rakshak.monitoring.MonitoringService
 import com.rakshak.monitoring.MonitoringStarter
 import com.rakshak.monitoring.ProtectionHealth
 import com.rakshak.monitoring.SensorStream
-import com.rakshak.ui.components.PrimaryPillButton
+import com.rakshak.ui.components.RakshakPrimaryButton
+import com.rakshak.ui.components.RakshakSecondaryButton
 import com.rakshak.ui.components.RakshakScreenBackground
 import com.rakshak.ui.components.RakshakSwitch
-import com.rakshak.ui.components.TonalPillButton
-import com.rakshak.ui.theme.GrapeMatcha
+import com.rakshak.ui.components.RakshakTextAction
+import com.rakshak.ui.components.revealSource
+import com.rakshak.ui.theme.MachaTheme
 import com.rakshak.ui.theme.PressScale
 import com.rakshak.ui.theme.rakshakSnapSpring
-import com.rakshak.ui.theme.rakshakSpring
 import com.rakshak.ui.theme.rememberReducedMotion
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 @Composable
 fun HomeScreen(onDelivery: () -> Unit) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
-    val colors = GrapeMatcha.colors
+    val colors = MachaTheme.colors
     val app = context.applicationContext as RakshakApplication
     val settings by app.preferences.settings.collectAsState(initial = RakshakSettings())
     val contacts by app.database.dao().contacts().collectAsState(initial = emptyList())
@@ -97,27 +94,17 @@ fun HomeScreen(onDelivery: () -> Unit) {
         animationSpec = rakshakSnapSpring(),
         label = "sosScale",
     )
-    LaunchedEffect(pressed) {
-        if (pressed) {
-            repeat(3) {
-                kotlinx.coroutines.delay(500L)
-                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-            }
-        }
-    }
-
     RakshakScreenBackground {
         Column(
             Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 14.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("Rakshak", style = MaterialTheme.typography.titleLarge, color = colors.grape)
+                    Text("Rakshak", style = MaterialTheme.typography.headlineMedium, color = colors.text)
                     Text(
                         when {
                             settings.testMode -> "Test mode is on. Nothing will be sent."
@@ -130,7 +117,7 @@ fun HomeScreen(onDelivery: () -> Unit) {
                         modifier = Modifier.padding(top = 4.dp),
                     )
                 }
-                RakshakSwitch(
+                MonitoringSwitch(
                     checked = settings.monitoring,
                     onCheckedChange = { on ->
                         scope.launch { app.preferences.setMonitoring(on) }
@@ -140,31 +127,31 @@ fun HomeScreen(onDelivery: () -> Unit) {
                 )
             }
 
-            StatusBlob(
+            StatusPanel(
                 gForce = trace.lastOrNull() ?: 1f,
                 active = report.covered,
-                modifier = Modifier.size(220.dp),
+                modifier = Modifier.fillMaxWidth(),
             )
             if (report.problems.isNotEmpty()) {
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Protection health", style = MaterialTheme.typography.titleMedium, color = colors.grape)
+                    Text("Protection health", style = MaterialTheme.typography.titleMedium, color = colors.text)
                     report.problems.forEach { item ->
                         Row(
                             Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(24.dp))
-                                .background(colors.panel)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(colors.surface)
                                 .padding(horizontal = 14.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Column(Modifier.weight(1f)) {
-                                Text(item.title, style = MaterialTheme.typography.titleSmall, color = colors.onBackground)
+                                Text(item.title, style = MaterialTheme.typography.titleSmall, color = colors.text)
                                 Text(item.detail, style = MaterialTheme.typography.bodySmall, color = colors.muted)
                             }
                             if (item.fix != null) {
-                                TextButton(onClick = { runCatching { context.startActivity(item.fix.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }) {
-                                    Text("Fix", color = colors.grape)
-                                }
+                                RakshakTextAction(text = "Fix", onClick = {
+                                    runCatching { context.startActivity(item.fix.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                                })
                             }
                         }
                     }
@@ -172,20 +159,21 @@ fun HomeScreen(onDelivery: () -> Unit) {
             }
 
             Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
+                horizontalAlignment = Alignment.Start,
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                PrimaryPillButton(
+                RakshakPrimaryButton(
                     text = "Test an alert",
                     onClick = { testDialog = true },
+                    modifier = Modifier.fillMaxWidth(),
                 )
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(56.dp)
                         .scale(sosScale)
-                        .clip(RoundedCornerShape(percent = 50))
-                        .background(colors.cherry)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(colors.error)
                         .pointerInput(Unit) {
                             detectTapGestures(
                                 onPress = {
@@ -207,44 +195,85 @@ fun HomeScreen(onDelivery: () -> Unit) {
                             .fillMaxWidth(holdProgress.coerceAtLeast(0.02f))
                             .height(56.dp)
                             .align(Alignment.CenterStart)
-                            .background(colors.blackberry.copy(alpha = 0.18f)),
+                            .background(colors.text.copy(alpha = 0.12f)),
                     )
                     Text(
                         "Hold 2 seconds for SOS",
-                        color = colors.onCherry,
+                        color = colors.errorText,
                         style = MaterialTheme.typography.labelLarge,
-                        textAlign = TextAlign.Center,
+                    )
+                    ManualSosProgressRing(
+                        progress = holdProgress,
+                        pressed = pressed,
+                        modifier = Modifier.align(Alignment.CenterEnd).padding(end = 16.dp).width(48.dp).height(48.dp),
                     )
                 }
-                TonalPillButton(text = "Delivery status", onClick = onDelivery)
+                RakshakSecondaryButton(
+                    text = "Delivery status",
+                    onClick = onDelivery,
+                    modifier = Modifier.fillMaxWidth().revealSource("delivery"),
+                )
             }
         }
     }
 
-    if (testDialog) {
+    AnimatedVisibility(
+        visible = testDialog,
+        enter = fadeIn() + scaleIn(initialScale = 0.9f),
+        exit = fadeOut() + scaleOut(targetScale = 0.9f),
+    ) {
         AlertDialog(
             onDismissRequest = { testDialog = false },
-            containerColor = colors.panel,
-            title = { Text("Choose an alert to test", color = colors.onBackground) },
+            containerColor = colors.surface,
+            title = { Text("Choose an alert to test", color = colors.text) },
             text = {
                 Column {
                     listOf(TriggerType.FREE_FALL, TriggerType.IMPACT_FALL, TriggerType.VEHICLE_CRASH).forEach { type ->
-                        TextButton(onClick = {
+                        RakshakTextAction(text = type.label(), onClick = {
                             testDialog = false
                             AlertController.begin(context, type, true, launchActivity = true)
-                        }) { Text(type.label(), color = colors.grape) }
+                        })
                     }
                     if (BuildConfig.DEBUG) {
-                        TextButton(onClick = {
+                        RakshakTextAction(text = "Debug: launch locked-screen countdown", onClick = {
                             testDialog = false
                             AlertController.begin(context, TriggerType.FREE_FALL, true, launchActivity = true)
-                        }) { Text("Debug: launch locked-screen countdown", color = colors.muted) }
+                        })
                     }
                 }
             },
-            confirmButton = {
-                TextButton(onClick = { testDialog = false }) { Text("Close", color = colors.grape) }
-            },
+            confirmButton = { RakshakTextAction(text = "Close", onClick = { testDialog = false }) },
+        )
+    }
+}
+
+@Composable
+private fun MonitoringSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    RakshakSwitch(checked = checked, onCheckedChange = onCheckedChange)
+}
+
+@Composable
+private fun ManualSosProgressRing(progress: Float, pressed: Boolean, modifier: Modifier = Modifier) {
+    val colors = MachaTheme.colors
+    Canvas(modifier) {
+        val radius = size.minDimension / 2f - 2.dp.toPx()
+        val ringColor = colors.errorText.copy(alpha = if (pressed) 0.9f else 0.58f)
+        drawCircle(
+            color = ringColor.copy(alpha = 0.28f),
+            radius = radius,
+            style = Stroke(width = 3.dp.toPx()),
+        )
+        drawArc(
+            color = ringColor,
+            startAngle = -90f,
+            sweepAngle = 360f * progress,
+            useCenter = false,
+            topLeft = androidx.compose.ui.geometry.Offset(2.dp.toPx(), 2.dp.toPx()),
+            size = androidx.compose.ui.geometry.Size(
+                size.width - 4.dp.toPx(),
+                size.height - 4.dp.toPx(),
+            ),
+            style = Stroke(width = 3.dp.toPx()),
         )
     }
 }
@@ -257,62 +286,41 @@ private fun TriggerType.label() = when (this) {
 }
 
 @Composable
-private fun StatusBlob(gForce: Float, active: Boolean, modifier: Modifier = Modifier) {
-    val colors = GrapeMatcha.colors
-    val reducedMotion = rememberReducedMotion()
-    val lifecycleOwner = LocalLifecycleOwner.current
-    val scale = remember { Animatable(1f) }
-    val blobColor = if (active) colors.matcha else colors.blobOff
-    val labelColor = if (active) colors.onMatcha else colors.onBackground
-    DisposableEffect(active, reducedMotion, lifecycleOwner) {
-        val job = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main.immediate).launch {
-            lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                if (!active || reducedMotion) {
-                    scale.snapTo(1f)
-                    return@repeatOnLifecycle
-                }
-                while (isActive) {
-                    scale.animateTo(1.055f, rakshakSpring())
-                    scale.animateTo(1f, rakshakSpring())
-                }
-            }
-        }
-        onDispose { job.cancel() }
-    }
-    Box(modifier.scale(scale.value), contentAlignment = Alignment.Center) {
-        Canvas(Modifier.fillMaxSize()) {
-            val w = size.width
-            val h = size.height
-            val c = Offset(w / 2f, h / 2f)
-            val path = Path().apply {
-                moveTo(c.x, h * 0.12f)
-                cubicTo(w * 0.78f, h * 0.08f, w * 0.96f, h * 0.32f, w * 0.90f, h * 0.52f)
-                cubicTo(w * 0.96f, h * 0.74f, w * 0.70f, h * 0.96f, c.x, h * 0.90f)
-                cubicTo(w * 0.28f, h * 0.97f, w * 0.04f, h * 0.72f, w * 0.10f, h * 0.48f)
-                cubicTo(w * 0.06f, h * 0.26f, w * 0.24f, h * 0.10f, c.x, h * 0.12f)
-                close()
-            }
-            drawPath(path, color = blobColor)
-        }
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("%.1f".format(gForce), style = MaterialTheme.typography.displayMedium, color = labelColor)
-            Text("g", style = MaterialTheme.typography.titleSmall, color = labelColor.copy(alpha = 0.8f))
-            Spacer(Modifier.height(6.dp))
+private fun StatusPanel(gForce: Float, active: Boolean, modifier: Modifier = Modifier) {
+    val colors = MachaTheme.colors
+    val accent by androidx.compose.animation.animateColorAsState(
+        targetValue = if (active) colors.success else colors.border,
+        label = "monitoringStatusAccent",
+    )
+    Row(
+        modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(colors.surface2)
+            .padding(horizontal = 18.dp, vertical = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier
+                .width(4.dp)
+                .height(56.dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(accent),
+        )
+        Column(Modifier.weight(1f).padding(start = 14.dp)) {
             Text(
-                if (active) "You're covered" else "Off",
-                style = MaterialTheme.typography.bodyLarge,
-                color = labelColor,
+                if (active) "MONITORING" else "PROTECTION OFF",
+                style = MaterialTheme.typography.labelLarge,
+                color = if (active) accent else colors.muted,
+            )
+            Text(
+                if (active) "You're covered" else "Turn monitoring on to begin",
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.text,
             )
         }
-    }
-}
-
-@Preview(showBackground = true, backgroundColor = 0xFFFAF5FF)
-@Composable
-private fun StatusBlobOnPreview() {
-    RakshakTheme {
-        Box(Modifier.padding(24.dp), contentAlignment = Alignment.Center) {
-            StatusBlob(gForce = 1.0f, active = true, modifier = Modifier.size(280.dp))
+        Column(horizontalAlignment = Alignment.End) {
+            Text("G-FORCE", style = MaterialTheme.typography.labelSmall, color = colors.muted)
+            Text("%.1f g".format(gForce), style = MaterialTheme.typography.headlineSmall, color = colors.text)
         }
     }
 }

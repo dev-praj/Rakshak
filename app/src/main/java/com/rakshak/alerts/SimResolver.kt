@@ -10,6 +10,7 @@ import androidx.core.content.ContextCompat
 import com.rakshak.RakshakApplication
 import com.rakshak.monitoring.RakshakLog
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
 
 object SimResolver {
@@ -51,7 +52,13 @@ object SimResolver {
     suspend fun persistIfChanged(context: Context, savedId: Int): Int = withContext(Dispatchers.IO) {
         val resolved = subscriptionId(context, savedId)
         if (savedId >= 0 && resolved != savedId) {
-            runCatching { (context.applicationContext as RakshakApplication).preferences.setSim(-1) }
+            try {
+                (context.applicationContext as RakshakApplication).preferences.setSim(-1)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                RakshakLog.error("Rakshak/Alert", "Could not persist resolved SMS SIM", error)
+            }
         }
         resolved
     }
