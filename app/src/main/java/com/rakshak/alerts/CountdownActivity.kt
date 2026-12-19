@@ -18,6 +18,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
@@ -74,6 +76,7 @@ import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
@@ -115,7 +118,7 @@ class CountdownActivity : ComponentActivity() {
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.STARTED) { AlertState.state.collect { state ->
-            if (state.complete && state.previewText == null && !state.active && !state.followUpActive && state.dialNumber == null) finish()
+            if (state.complete && !state.active) finish()
         } } }
         setContent { RakshakTheme { CountdownScreen() } }
     }
@@ -161,13 +164,16 @@ private fun CountdownScreenLayout(
     val subline = "Sending help in ${state.secondsRemaining} seconds."
     val totalSeconds = remember(state.type) { state.secondsRemaining.coerceAtLeast(1) }
     val view = LocalView.current
-    androidx.compose.runtime.SideEffect {
+    LaunchedEffect(palette.countdownBackground) {
         val window = (view.context as? ComponentActivity)?.window
         if (window != null) {
-            window.statusBarColor = palette.countdownBackground.toArgb()
-            window.navigationBarColor = palette.countdownBackground.toArgb()
-            WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = false
-            WindowCompat.getInsetsController(window, view).isAppearanceLightNavigationBars = false
+            view.post {
+                window.decorView.setBackgroundColor(palette.countdownBackground.toArgb())
+                window.statusBarColor = palette.countdownBackground.toArgb()
+                window.navigationBarColor = palette.countdownBackground.toArgb()
+                WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = false
+                WindowCompat.getInsetsController(window, view).isAppearanceLightNavigationBars = false
+            }
         }
     }
 
@@ -181,7 +187,8 @@ private fun CountdownScreenLayout(
             BoxWithConstraints(Modifier.fillMaxSize()) {
                 val compact = maxHeight < 620.dp
                 val ringSize = min(maxWidth.value, maxHeight.value * if (compact) 0.40f else 0.46f).coerceAtLeast(150f).dp
-                val numberSize = min(260f, maxWidth.value * 0.78f).coerceAtLeast(190f).sp
+                val numberWidthFraction = if (state.secondsRemaining >= 10) 0.54f else 0.78f
+                val numberSize = min(260f, min(maxWidth.value * numberWidthFraction, maxHeight.value * 0.45f)).coerceAtLeast(120f).sp
                 Column(
                     Modifier.fillMaxWidth().heightIn(min = maxHeight).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.SpaceBetween,
@@ -217,7 +224,10 @@ private fun CountdownScreenLayout(
                                         lineHeight = if (compact) 36.sp else 38.sp,
                                         fontWeight = FontWeight.ExtraBold,
                                         fontFamily = FontFamily.SansSerif,
-                                        modifier = Modifier.weight(1f).semantics { heading() },
+                                        modifier = Modifier.weight(1f).semantics {
+                                            heading()
+                                            liveRegion = LiveRegionMode.Polite
+                                        },
                                     )
                                 }
                                 Text(
@@ -304,16 +314,17 @@ private fun CountdownRing(seconds: Int, totalSeconds: Int, ringSize: androidx.co
     val palette = MachaTheme.colors
     val progress = animateFloatAsState(
         targetValue = (seconds.toFloat() / totalSeconds.coerceAtLeast(1)).coerceIn(0f, 1f),
-        animationSpec = tween(950),
+        animationSpec = if (reducedMotion) tween(0) else tween(950),
         label = "countdownRingProgress",
     )
-    val pulseTransition = rememberInfiniteTransition(label = "lastSecondsRingPulse")
-    val pulse = pulseTransition.animateFloat(
-        initialValue = 1f,
-        targetValue = if (lastSeconds && !reducedMotion) 1.035f else 1f,
-        animationSpec = infiniteRepeatable(tween(300), repeatMode = androidx.compose.animation.core.RepeatMode.Reverse),
-        label = "ringPulse",
-    )
+    val pulse = if (lastSeconds && !reducedMotion) {
+        rememberInfiniteTransition(label = "lastSecondsRingPulse").animateFloat(
+            initialValue = 1f,
+            targetValue = 1.035f,
+            animationSpec = infiniteRepeatable(tween(300), repeatMode = androidx.compose.animation.core.RepeatMode.Reverse),
+            label = "ringPulse",
+        )
+    } else null
     val ripple = remember { Animatable(1f) }
     LaunchedEffect(seconds, reducedMotion) {
         if (reducedMotion) ripple.snapTo(1f) else {
@@ -323,7 +334,7 @@ private fun CountdownRing(seconds: Int, totalSeconds: Int, ringSize: androidx.co
     }
     Canvas(
         Modifier.size(ringSize).graphicsLayer {
-            val scale = if (lastSeconds && !reducedMotion) pulse.value else 1f
+            val scale = pulse?.value ?: 1f
             scaleX = scale
             scaleY = scale
         },
@@ -353,13 +364,14 @@ private fun GiantNumber(seconds: Int, size: androidx.compose.ui.unit.TextUnit, r
             punch.animateTo(1f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = 850f))
         }
     }
-    val pulseTransition = rememberInfiniteTransition(label = "lastSecondsNumberPulse")
-    val pulse = pulseTransition.animateFloat(
-        initialValue = 1f,
-        targetValue = if (lastSeconds && !reducedMotion) 1.045f else 1f,
-        animationSpec = infiniteRepeatable(tween(300), repeatMode = androidx.compose.animation.core.RepeatMode.Reverse),
-        label = "numberPulse",
-    )
+    val pulse = if (lastSeconds && !reducedMotion) {
+        rememberInfiniteTransition(label = "lastSecondsNumberPulse").animateFloat(
+            initialValue = 1f,
+            targetValue = 1.045f,
+            animationSpec = infiniteRepeatable(tween(300), repeatMode = androidx.compose.animation.core.RepeatMode.Reverse),
+            label = "numberPulse",
+        )
+    } else null
     Box(contentAlignment = Alignment.Center) {
         Text(
             seconds.toString(),
@@ -380,7 +392,7 @@ private fun GiantNumber(seconds: Int, size: androidx.compose.ui.unit.TextUnit, r
             color = palette.cream,
             textAlign = TextAlign.Center,
             modifier = Modifier.graphicsLayer {
-                val extraPulse = if (lastSeconds && !reducedMotion) pulse.value else 1f
+                val extraPulse = pulse?.value ?: 1f
                 scaleX = punch.value * extraPulse
                 scaleY = punch.value * extraPulse
             }.semantics { contentDescription = seconds.toString() },
@@ -393,18 +405,17 @@ private fun SlideToCancel(onCancel: () -> Unit) {
     var widthPx by remember { mutableFloatStateOf(1f) }
     var rawProgress by remember { mutableFloatStateOf(0f) }
     var consumed by remember { mutableStateOf(false) }
+    val reducedMotion = rememberReducedMotion()
     val animatedProgress by animateFloatAsState(
         targetValue = rawProgress,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = 700f),
+        animationSpec = if (reducedMotion) tween(0) else spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = 700f),
         label = "slideCancelProgress",
     )
     val haptics = LocalHapticFeedback.current
     val palette = MachaTheme.colors
-    val reducedMotion = rememberReducedMotion()
-    val hintTransition = rememberInfiniteTransition(label = "cancelChevronHint")
-    val hint = hintTransition.animateFloat(
+    val hint = if (reducedMotion) null else rememberInfiniteTransition(label = "cancelChevronHint").animateFloat(
         initialValue = 0f,
-        targetValue = if (reducedMotion) 0f else 1f,
+        targetValue = 1f,
         animationSpec = infiniteRepeatable(tween(1_600)),
         label = "cancelChevronProgress",
     )
@@ -444,22 +455,30 @@ private fun SlideToCancel(onCancel: () -> Unit) {
     ) {
         Box(Modifier.matchParentSize().offset(5.dp, 5.dp).background(palette.countdownInk, CircleShape))
         Box(Modifier.matchParentSize().clip(CircleShape).background(palette.cream).border(2.5.dp, palette.countdownInk, CircleShape))
-        Box(
-            Modifier.fillMaxWidth(animatedProgress.coerceIn(0f, 1f)).matchParentSize()
-                .clip(CircleShape).background(palette.countdownInk),
-        )
+        Box(Modifier.matchParentSize().drawBehind {
+            val visibleWidth = size.width * animatedProgress.coerceIn(0f, 1f)
+            drawRoundRect(
+                color = palette.countdownInk,
+                size = androidx.compose.ui.geometry.Size(visibleWidth, size.height),
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.height / 2f),
+            )
+        })
         Row(
-            Modifier.align(Alignment.Center).padding(start = 68.dp, end = 12.dp),
+            Modifier.align(Alignment.BottomStart).padding(start = 72.dp, bottom = 2.dp),
             horizontalArrangement = Arrangement.spacedBy(5.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             repeat(3) { index ->
                 Text(
                     ">",
-                    color = palette.countdownInk.copy(alpha = (0.35f + 0.45f * hint.value).coerceIn(0f, 0.8f)),
-                    fontSize = 16.sp,
+                    color = palette.countdownInk.copy(alpha = 0.65f),
+                    fontSize = 12.sp,
                     fontWeight = FontWeight.Black,
-                    modifier = Modifier.graphicsLayer { translationX = (hint.value * (6 + index * 2)).dp.toPx() },
+                    modifier = Modifier.graphicsLayer {
+                        val hintValue = hint?.value ?: 0f
+                        translationX = hintValue * (widthPx - 150.dp.toPx()) + (index * 4).dp.toPx()
+                        alpha = (0.35f + 0.45f * hintValue).coerceIn(0f, 0.8f)
+                    },
                 )
             }
         }
@@ -471,6 +490,25 @@ private fun SlideToCancel(onCancel: () -> Unit) {
             textAlign = TextAlign.Center,
             modifier = Modifier.align(Alignment.Center).padding(start = 62.dp, end = 18.dp),
         )
+        Box(
+            Modifier.matchParentSize().drawWithContent {
+                val visibleWidth = size.width * animatedProgress.coerceIn(0f, 1f)
+                drawContext.canvas.save()
+                drawContext.canvas.clipRect(0f, 0f, visibleWidth, size.height)
+                drawContent()
+                drawContext.canvas.restore()
+            }.clearAndSetSemantics { },
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                "Slide to cancel · I'm okay",
+                color = palette.cream,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(start = 62.dp, end = 18.dp),
+            )
+        }
         Box(
             Modifier.align(Alignment.CenterStart)
                 .offset { IntOffset((animatedProgress * (widthPx - 64.dp.toPx())).roundToInt(), 0) }
@@ -485,11 +523,16 @@ private fun SlideToCancel(onCancel: () -> Unit) {
 @Composable
 private fun SendHelpButton(text: String = "Send help now", onClick: () -> Unit) {
     val palette = MachaTheme.colors
+    val reducedMotion = rememberReducedMotion()
     val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val pressOffset by animateFloatAsState(if (pressed) 5f else 0f, tween(if (pressed) 70 else 120), label = "sendButtonPress")
+    val pressOffset by animateFloatAsState(
+        if (pressed && !reducedMotion) 5f else 0f,
+        tween(if (reducedMotion) 0 else if (pressed) 70 else 120),
+        label = "sendButtonPress",
+    )
     Box(Modifier.fillMaxWidth().height(70.dp).padding(end = 6.dp, bottom = 6.dp)) {
-        Box(Modifier.matchParentSize().offset(5.dp, 5.dp).clip(CircleShape).background(palette.cream))
+        Box(Modifier.matchParentSize().offset(5.dp, 5.dp).clip(CircleShape).background(palette.countdownInk))
         Box(
             Modifier.matchParentSize().graphicsLayer { translationX = pressOffset.dp.toPx(); translationY = pressOffset.dp.toPx() }
                 .clip(CircleShape).background(palette.countdownInk).border(2.5.dp, palette.cream, CircleShape)
@@ -504,17 +547,16 @@ private fun SendHelpButton(text: String = "Send help now", onClick: () -> Unit) 
 @Composable
 private fun PosterCornerStickers(modifier: Modifier, reducedMotion: Boolean) {
     val palette = MachaTheme.colors
-    val transition = rememberInfiniteTransition(label = "cornerStickerDrift")
-    val drift = transition.animateFloat(
+    val drift = if (reducedMotion) null else rememberInfiniteTransition(label = "cornerStickerDrift").animateFloat(
         initialValue = -4f,
-        targetValue = if (reducedMotion) -4f else 4f,
+        targetValue = 4f,
         animationSpec = infiniteRepeatable(tween(2_400), repeatMode = androidx.compose.animation.core.RepeatMode.Reverse),
         label = "stickerDrift",
     )
     Box(modifier) {
-        Box(Modifier.align(Alignment.TopEnd).padding(top = 20.dp, end = 3.dp).size(8.dp).graphicsLayer { translationY = drift.value.dp.toPx() }.background(palette.highlight, CircleShape))
-        Box(Modifier.align(Alignment.CenterStart).padding(start = 4.dp).width(20.dp).height(5.dp).graphicsLayer { rotationZ = drift.value * 0.5f }.background(palette.countdownInk, RoundedCornerShape(3.dp)))
-        Box(Modifier.align(Alignment.BottomEnd).padding(bottom = 210.dp, end = 3.dp).width(22.dp).height(5.dp).graphicsLayer { translationY = -drift.value.dp.toPx() }.background(palette.cream.copy(alpha = 0.6f), RoundedCornerShape(3.dp)))
+        Box(Modifier.align(Alignment.TopEnd).padding(top = 20.dp, end = 3.dp).size(8.dp).graphicsLayer { translationY = (drift?.value ?: 0f).dp.toPx() }.background(palette.highlight, CircleShape))
+        Box(Modifier.align(Alignment.CenterStart).padding(start = 4.dp).width(20.dp).height(5.dp).graphicsLayer { rotationZ = (drift?.value ?: 0f) * 0.5f }.background(palette.countdownInk, RoundedCornerShape(3.dp)))
+        Box(Modifier.align(Alignment.BottomEnd).padding(bottom = 210.dp, end = 3.dp).width(22.dp).height(5.dp).graphicsLayer { translationY = -(drift?.value ?: 0f).dp.toPx() }.background(palette.cream.copy(alpha = 0.6f), RoundedCornerShape(3.dp)))
     }
 }
 
