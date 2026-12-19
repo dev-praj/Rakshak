@@ -238,7 +238,7 @@ private fun CountdownScreenLayout(
                         CountdownRing(
                             seconds = state.secondsRemaining,
                             totalSeconds = totalSeconds,
-                            size = ringSize,
+                            ringSize = ringSize,
                             reducedMotion = reducedMotion,
                             lastSeconds = state.secondsRemaining in 1..3,
                         )
@@ -383,7 +383,7 @@ private fun GiantNumber(seconds: Int, size: androidx.compose.ui.unit.TextUnit, r
                 val extraPulse = if (lastSeconds && !reducedMotion) pulse.value else 1f
                 scaleX = punch.value * extraPulse
                 scaleY = punch.value * extraPulse
-            }.semantics { androidx.compose.ui.semantics.contentDescription = seconds.toString() },
+            }.semantics { contentDescription = seconds.toString() },
         )
     }
 }
