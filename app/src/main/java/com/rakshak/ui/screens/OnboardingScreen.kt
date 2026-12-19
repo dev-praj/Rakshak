@@ -22,11 +22,13 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -37,7 +39,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -46,32 +49,37 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.tooling.preview.Preview
+import android.content.res.Configuration
 import androidx.core.content.ContextCompat
 import androidx.compose.ui.res.painterResource
 import com.rakshak.R
 import com.rakshak.ui.components.onboarding.DiagonalPosterShape
 import com.rakshak.ui.components.onboarding.OnboardingActionButton
+import com.rakshak.ui.components.onboarding.OnboardingCounter
 import com.rakshak.ui.components.onboarding.OnboardingMutedAction
+import com.rakshak.ui.components.onboarding.OnboardingPageCopy
 import com.rakshak.ui.components.onboarding.OnboardingPermissionCard
 import com.rakshak.ui.components.onboarding.OnboardingPosterArtwork
 import com.rakshak.ui.components.onboarding.OnboardingStoryProgress
 import com.rakshak.ui.components.revealSource
-import com.rakshak.ui.theme.RakshakPalette
+import com.rakshak.ui.theme.LocalRakshakPalette
+import com.rakshak.ui.theme.RakshakTheme
+import com.rakshak.ui.theme.RakshakType
 import com.rakshak.ui.theme.rememberReducedMotion
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlin.math.abs
 
 private data class OnboardingPage(val title: String, val body: String, val note: String)
 private data class PermissionStep(val permission: String, val title: String, val reason: String, val skip: String)
@@ -95,6 +103,7 @@ private val permissions = listOf(
 @Composable
 fun OnboardingScreen(onFinish: () -> Unit) {
     val context = LocalContext.current
+    val palette = LocalRakshakPalette.current
     val reducedMotion = rememberReducedMotion()
     val pagerState = rememberPagerState(pageCount = { pages.size })
     val scope = rememberCoroutineScope()
@@ -154,7 +163,7 @@ fun OnboardingScreen(onFinish: () -> Unit) {
     BoxWithConstraints(
         Modifier
             .fillMaxSize()
-            .background(RakshakPalette.Dark.background),
+            .background(palette.background),
     ) {
         val permissionPanelHeight by animateDpAsState(
             targetValue = maxHeight * if (askingPermissions) 0.22f else 0.56f,
@@ -225,6 +234,8 @@ fun OnboardingScreen(onFinish: () -> Unit) {
                     StoryPage(
                         page = pages[pageIndex],
                         pageIndex = pageIndex,
+                        pagerState = pagerState,
+                        reducedMotion = reducedMotion,
                         panelHeight = permissionPanelHeight,
                         panelAngle = panelAngle,
                         onBack = {
@@ -250,12 +261,38 @@ fun OnboardingScreen(onFinish: () -> Unit) {
 private fun StoryPage(
     page: OnboardingPage,
     pageIndex: Int,
+    pagerState: androidx.compose.foundation.pager.PagerState,
+    reducedMotion: Boolean,
     panelHeight: androidx.compose.ui.unit.Dp,
     panelAngle: Float,
     onBack: () -> Unit,
     onContinue: () -> Unit,
 ) {
-    val palette = RakshakPalette.Dark
+    val palette = LocalRakshakPalette.current
+    val pageSplitAngle by animateFloatAsState(
+        targetValue = panelAngle + when (pagerState.currentPage) {
+            1 -> -1.5f
+            2 -> 1.5f
+            else -> 0f
+        },
+        animationSpec = if (reducedMotion) {
+            androidx.compose.animation.core.snap()
+        } else {
+            spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow)
+        },
+        label = "onboardingPageSplitAngle",
+    )
+    var activationCount by remember(pageIndex) { mutableIntStateOf(0) }
+    val pageDistance = (pagerState.currentPage - pageIndex) + pagerState.currentPageOffsetFraction
+    val visibility = (1f - abs(pageDistance)).coerceIn(0f, 1f)
+    LaunchedEffect(pagerState, pageIndex) {
+        snapshotFlow {
+            pagerState.settledPage == pageIndex &&
+                (1f - abs((pagerState.currentPage - pageIndex) + pagerState.currentPageOffsetFraction)).coerceIn(0f, 1f) > 0.60f
+        }.distinctUntilChanged().collect { visibleEnough ->
+            if (visibleEnough) activationCount++
+        }
+    }
     val panelColor = when (pageIndex) {
         1 -> palette.secondary
         2 -> palette.text
@@ -265,68 +302,71 @@ private fun StoryPage(
         PosterHeader(
             pageIndex = pageIndex,
             panelHeight = panelHeight,
-            panelAngle = panelAngle,
+            panelAngle = pageSplitAngle,
             panelColor = panelColor,
+            active = pagerState.settledPage == pageIndex,
+            visibility = visibility,
+            activationCount = activationCount,
         )
-        Column(
-            Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .windowInsetsPadding(WindowInsets.navigationBars)
-                .padding(start = 24.dp, end = 40.dp, top = 10.dp, bottom = 10.dp),
-        ) {
-            Text(
-                text = "${pageIndex + 1} of ${pages.size}",
-                style = MaterialTheme.typography.labelLarge,
-                fontFamily = FontFamily.Monospace,
-                fontWeight = FontWeight.Bold,
-                color = palette.text,
-            )
-            Column(
-                Modifier.weight(1f).fillMaxWidth(),
-                verticalArrangement = Arrangement.Bottom,
+        OnboardingFooter(Modifier.weight(1f).fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars)) {
+            BoxWithConstraints(
+                Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
             ) {
-                Text(
-                    text = page.title,
-                    modifier = Modifier.fillMaxWidth(),
-                    color = palette.text,
-                    fontSize = 36.sp,
-                    lineHeight = 35.sp,
-                    letterSpacing = (-0.5).sp,
-                    fontWeight = FontWeight.Black,
-                    maxLines = 3,
-                )
-                Text(
-                    text = page.body,
-                    modifier = Modifier.padding(top = 9.dp),
-                    color = palette.text.copy(alpha = 0.85f),
-                    fontSize = 16.sp,
-                    lineHeight = 22.sp,
-                    fontWeight = FontWeight.Medium,
-                )
-                Text(
-                    text = page.note,
-                    modifier = Modifier.padding(top = 8.dp),
-                    color = palette.muted,
-                    style = MaterialTheme.typography.bodyMedium,
-                )
+                val boxWidth = maxWidth
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = maxHeight)
+                        .verticalScroll(rememberScrollState())
+                        .padding(start = 24.dp, end = 24.dp, top = 10.dp, bottom = 10.dp),
+                    verticalArrangement = Arrangement.Bottom,
+                ) {
+                    OnboardingCounter(
+                        current = pagerState.currentPage + 1,
+                        total = pages.size,
+                        pagerState = pagerState,
+                        pageIndex = pageIndex,
+                    )
+                    androidx.compose.foundation.layout.Spacer(Modifier.height(10.dp))
+                    OnboardingPageCopy(
+                        title = page.title,
+                        emphasis = listOf("peace", "contact", "medical", "control")[pageIndex],
+                        body = page.body,
+                        note = page.note,
+                        pageIndex = pageIndex,
+                        pagerState = pagerState,
+                        reducedMotion = reducedMotion,
+                        headlineSize = if (boxWidth < 360.dp) 36.sp else 40.sp,
+                        bodyMaxWidth = boxWidth * 0.88f,
+                        modifier = Modifier.fillMaxWidth().padding(end = 8.dp),
+                    )
+                }
             }
+            androidx.compose.foundation.layout.Spacer(Modifier.height(20.dp))
             if (pageIndex > 0) {
                 OnboardingMutedAction(
                     text = "Back",
                     onClick = onBack,
-                    modifier = Modifier.padding(top = 8.dp),
+                    modifier = Modifier.padding(start = 12.dp, bottom = 2.dp),
                 )
-            } else {
-                androidx.compose.foundation.layout.Spacer(Modifier.height(20.dp))
             }
             OnboardingActionButton(
                 text = if (pageIndex == pages.lastIndex) "Continue to permissions" else "Continue",
                 onClick = onContinue,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
             )
         }
     }
+}
+
+@Composable
+private fun OnboardingFooter(
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Column(modifier = modifier, content = content)
 }
 
 @Composable
@@ -335,8 +375,22 @@ private fun PosterHeader(
     panelHeight: androidx.compose.ui.unit.Dp,
     panelAngle: Float,
     panelColor: Color,
+    active: Boolean = true,
+    visibility: Float = 1f,
+    activationCount: Int = 0,
+) = OnboardingTopBar(pageIndex, panelHeight, panelAngle, panelColor, active, visibility, activationCount)
+
+@Composable
+private fun OnboardingTopBar(
+    pageIndex: Int,
+    panelHeight: androidx.compose.ui.unit.Dp,
+    panelAngle: Float,
+    panelColor: Color,
+    active: Boolean = true,
+    visibility: Float = 1f,
+    activationCount: Int = 0,
 ) {
-    val palette = RakshakPalette.Dark
+    val palette = LocalRakshakPalette.current
     val shape = remember(panelAngle) { DiagonalPosterShape(panelAngle) }
     Box(
         Modifier
@@ -345,7 +399,13 @@ private fun PosterHeader(
             .clip(shape)
             .background(panelColor),
     ) {
-        OnboardingPosterArtwork(pageIndex, Modifier.fillMaxSize())
+        OnboardingPosterArtwork(
+            pageIndex = pageIndex,
+            active = active,
+            visibility = visibility,
+            activationCount = activationCount,
+            modifier = Modifier.fillMaxSize(),
+        )
         Row(
             Modifier
                 .fillMaxWidth()
@@ -361,9 +421,8 @@ private fun PosterHeader(
             Text(
                 text = "Rakshak",
                 modifier = Modifier.padding(start = 7.dp),
-                color = palette.background,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Black,
+                color = if (pageIndex == 2) palette.background else palette.text,
+                style = RakshakType.onboardingWordmark,
             )
             androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
             OnboardingStoryProgress(
@@ -384,7 +443,7 @@ private fun PermissionSetup(
     onSkip: () -> Unit,
     onContinue: () -> Unit,
 ) {
-    val palette = RakshakPalette.Dark
+    val palette = LocalRakshakPalette.current
     Column(Modifier.fillMaxSize().background(palette.background)) {
         PosterHeader(
             pageIndex = pages.lastIndex,
@@ -433,3 +492,52 @@ private fun PermissionSetup(
         }
     }
 }
+
+@Composable
+private fun OnboardingStoryPreview(pageIndex: Int) {
+    val pagerState = rememberPagerState(initialPage = pageIndex, pageCount = { pages.size })
+    RakshakTheme {
+        StoryPage(
+            page = pages[pageIndex],
+            pageIndex = pageIndex,
+            pagerState = pagerState,
+            reducedMotion = true,
+            panelHeight = 350.dp,
+            panelAngle = 6f,
+            onBack = {},
+            onContinue = {},
+        )
+    }
+}
+
+@Preview(name = "Onboarding page 1 light", uiMode = Configuration.UI_MODE_NIGHT_NO, showBackground = true)
+@Composable
+private fun OnboardingPage1LightPreview() = OnboardingStoryPreview(0)
+
+@Preview(name = "Onboarding page 1 dark", uiMode = Configuration.UI_MODE_NIGHT_YES, showBackground = true)
+@Composable
+private fun OnboardingPage1DarkPreview() = OnboardingStoryPreview(0)
+
+@Preview(name = "Onboarding page 2 light", uiMode = Configuration.UI_MODE_NIGHT_NO, showBackground = true)
+@Composable
+private fun OnboardingPage2LightPreview() = OnboardingStoryPreview(1)
+
+@Preview(name = "Onboarding page 2 dark", uiMode = Configuration.UI_MODE_NIGHT_YES, showBackground = true)
+@Composable
+private fun OnboardingPage2DarkPreview() = OnboardingStoryPreview(1)
+
+@Preview(name = "Onboarding page 3 light", uiMode = Configuration.UI_MODE_NIGHT_NO, showBackground = true)
+@Composable
+private fun OnboardingPage3LightPreview() = OnboardingStoryPreview(2)
+
+@Preview(name = "Onboarding page 3 dark", uiMode = Configuration.UI_MODE_NIGHT_YES, showBackground = true)
+@Composable
+private fun OnboardingPage3DarkPreview() = OnboardingStoryPreview(2)
+
+@Preview(name = "Onboarding page 4 light", uiMode = Configuration.UI_MODE_NIGHT_NO, showBackground = true)
+@Composable
+private fun OnboardingPage4LightPreview() = OnboardingStoryPreview(3)
+
+@Preview(name = "Onboarding page 4 dark", uiMode = Configuration.UI_MODE_NIGHT_YES, showBackground = true)
+@Composable
+private fun OnboardingPage4DarkPreview() = OnboardingStoryPreview(3)

@@ -194,7 +194,7 @@ fun RakshakSwitch(
     val colors = MachaTheme.colors
     val haptics = LocalHapticFeedback.current
     val thumbOffset by animateDpAsState(
-        targetValue = if (checked) 22.dp else 2.dp,
+        targetValue = if (checked) 36.dp else 2.dp,
         animationSpec = rakshakSpring(),
         label = "switchThumb",
     )
@@ -205,28 +205,40 @@ fun RakshakSwitch(
     )
     Box(
         modifier
-            .size(width = 52.dp, height = MinTouchDp.dp)
+            .size(width = 72.dp, height = 52.dp)
             .clickable(role = Role.Switch) {
                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onCheckedChange(!checked)
             },
-        contentAlignment = Alignment.CenterStart,
+        contentAlignment = Alignment.TopStart,
     ) {
         Box(
             Modifier
-                .width(52.dp)
-                .height(32.dp)
-                .scale(scaleX = stretch, scaleY = 1f)
+                .padding(top = 4.dp)
+                .width(72.dp)
+                .height(40.dp)
+                .offset(x = 6.dp, y = 6.dp)
                 .clip(RoundedCornerShape(percent = 50))
-                .background(if (checked) colors.success else colors.border),
+                .background(colors.primaryText),
         )
         Box(
             Modifier
+                .padding(top = 4.dp)
+                .width(72.dp)
+                .height(40.dp)
+                .scale(scaleX = stretch, scaleY = 1f)
+                .clip(RoundedCornerShape(percent = 50))
+                .background(if (checked) colors.primary else colors.surface2)
+                .border(2.5.dp, colors.text, RoundedCornerShape(percent = 50)),
+        )
+        Box(
+            Modifier
+                .padding(top = 7.dp)
                 .offset(x = thumbOffset)
-                .size(28.dp)
+                .size(34.dp)
                 .clip(CircleShape)
-                .background(if (checked) colors.successText else colors.surface)
-                .border(1.dp, colors.border, CircleShape),
+                .background(if (checked) colors.primaryText else colors.text)
+                .border(2.dp, colors.primaryText, CircleShape),
         )
     }
 }

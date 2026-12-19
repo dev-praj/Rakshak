@@ -7,6 +7,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -20,9 +21,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -39,13 +43,18 @@ import androidx.compose.runtime.State
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
@@ -279,34 +288,76 @@ private fun RakshakBottomBar(selectedRoute: String, onSelect: (String) -> Unit) 
     val colors = MachaTheme.colors
     val reducedMotion = rememberRevealReducedMotion()
     val selectedIndex = tabs.indexOfFirst { it.route == selectedRoute }.coerceAtLeast(0)
+    val haptics = LocalHapticFeedback.current
+    val selectedStickerScale = remember { Animatable(1f) }
+    LaunchedEffect(selectedIndex, reducedMotion) {
+        if (reducedMotion) {
+            selectedStickerScale.snapTo(1f)
+        } else {
+            selectedStickerScale.snapTo(0.88f)
+            selectedStickerScale.animateTo(1f, rakshakSpring())
+        }
+    }
+    val barShape = RoundedCornerShape(28.dp)
+    val stickerShape = RoundedCornerShape(20.dp)
     BoxWithConstraints(
         Modifier
-            .padding(start = 16.dp, end = 16.dp, bottom = 12.dp)
             .fillMaxWidth()
-            .height(72.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(colors.surface)
-            .border(1.dp, colors.border, RoundedCornerShape(14.dp)),
+            .windowInsetsPadding(WindowInsets.navigationBars)
+            .padding(start = 12.dp, end = 12.dp, bottom = 12.dp)
+            .height(72.dp),
     ) {
         val tabWidth = maxWidth / tabs.size
-        val pillX by animateDpAsState(
+        val pillX = animateDpAsState(
             targetValue = tabWidth * selectedIndex,
             animationSpec = if (reducedMotion) tween(0) else rakshakSpring(),
             label = "pillSlide",
         )
         Box(
             Modifier
-                .offset(x = pillX, y = 8.dp)
+                .matchParentSize()
+                .offset(x = 4.dp, y = 4.dp)
+                .clip(barShape)
+                .background(MachaTheme.colors.primaryText),
+        )
+        Box(
+            Modifier
+                .matchParentSize()
+                .clip(barShape)
+                .background(colors.surface)
+                .border(2.dp, colors.text, barShape),
+        )
+        Box(
+            Modifier
+                .offset { IntOffset(pillX.value.roundToPx(), 8.dp.roundToPx()) }
                 .width(tabWidth)
                 .height(56.dp)
-                .padding(horizontal = 6.dp)
-                .clip(RoundedCornerShape(10.dp))
+                .padding(horizontal = 5.dp)
+                .graphicsLayer {
+                    scaleX = selectedStickerScale.value
+                    rotationZ = -2f
+                }
+                .offset(x = 2.dp, y = 2.dp)
+                .clip(stickerShape)
+                .background(MachaTheme.colors.primaryText),
+        )
+        Box(
+            Modifier
+                .offset { IntOffset(pillX.value.roundToPx(), 8.dp.roundToPx()) }
+                .width(tabWidth)
+                .height(56.dp)
+                .padding(horizontal = 5.dp)
+                .graphicsLayer {
+                    scaleX = selectedStickerScale.value
+                    rotationZ = -2f
+                }
+                .clip(stickerShape)
                 .background(colors.primary),
         )
         Row(Modifier.fillMaxWidth().height(72.dp)) {
             tabs.forEachIndexed { index, tab ->
                 val selected = index == selectedIndex
-                val bounce by animateFloatAsState(
+                val bounce = animateFloatAsState(
                     targetValue = if (selected && !reducedMotion) 1.08f else 1f,
                     animationSpec = if (reducedMotion) tween(0) else rakshakSpring(),
                     label = "tabBounce$index",
@@ -316,7 +367,10 @@ private fun RakshakBottomBar(selectedRoute: String, onSelect: (String) -> Unit) 
                         .weight(1f)
                         .height(MinTouchDp.dp + 24.dp)
                         .revealSource(tab.route)
-                        .clickable(role = Role.Tab) { onSelect(tab.route) },
+                        .clickable(role = Role.Tab) {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onSelect(tab.route)
+                        },
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Box(Modifier.height(72.dp), contentAlignment = Alignment.Center) {
@@ -324,13 +378,20 @@ private fun RakshakBottomBar(selectedRoute: String, onSelect: (String) -> Unit) 
                             Icon(
                                 imageVector = if (selected) tab.selected else tab.idle,
                                 contentDescription = tab.label,
-                                tint = if (selected) colors.primaryText else colors.muted,
-                                modifier = Modifier.size(IconSizeNav.dp).scale(bounce),
+                                tint = if (selected) colors.primaryText else colors.text.copy(alpha = 0.7f),
+                                modifier = Modifier.size(IconSizeNav.dp).graphicsLayer {
+                                    scaleX = bounce.value
+                                    scaleY = bounce.value
+                                },
                             )
                             Text(
                                 tab.label,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (selected) colors.primaryText else colors.muted,
+                                style = if (selected) {
+                                    MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                } else {
+                                    MaterialTheme.typography.labelSmall
+                                },
+                                color = if (selected) colors.primaryText else colors.text.copy(alpha = 0.7f),
                             )
                         }
                     }

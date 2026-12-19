@@ -41,11 +41,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -60,15 +57,22 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.rakshak.RakshakApplication
 import com.rakshak.data.EmergencyContact
 import com.rakshak.monitoring.RakshakLog
 import com.rakshak.ui.components.RakshakIconButton
-import com.rakshak.ui.components.RakshakPrimaryButton
-import com.rakshak.ui.components.RakshakSecondaryButton
 import com.rakshak.ui.components.RakshakTextAction
 import com.rakshak.ui.theme.MachaTheme
+import com.rakshak.ui.components.stickerpop.ChunkyButton
+import com.rakshak.ui.components.stickerpop.ChunkyButtonStyle
+import com.rakshak.ui.components.stickerpop.DiagonalColorHeader
+import com.rakshak.ui.components.stickerpop.ScreenHeroArt
+import com.rakshak.ui.components.stickerpop.ScreenHeader
+import com.rakshak.ui.components.stickerpop.StickerCard
+import com.rakshak.ui.components.stickerpop.StickerTextField
+import com.rakshak.ui.components.stickerpop.StaggeredEntrance
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
 
@@ -117,53 +121,55 @@ fun ContactsScreen() {
     }
 
     Column(Modifier.fillMaxSize().background(colors.background)) {
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .background(colors.surface2)
-                .padding(horizontal = 20.dp, vertical = 18.dp),
-        ) {
-            Column {
-                Text(
-                    "Emergency contacts",
-                    style = MaterialTheme.typography.headlineMedium.copy(color = colors.text),
-                )
-                Text(
-                    "Choose up to five people, in priority order.",
-                    style = MaterialTheme.typography.bodyMedium.copy(color = colors.muted),
-                    modifier = Modifier.padding(top = 4.dp),
-                )
-            }
-        }
-
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                start = 16.dp,
-                end = 16.dp,
+                start = 0.dp,
+                end = 0.dp,
                 top = 14.dp,
                 bottom = 96.dp,
             ),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             item {
-                RakshakPrimaryButton(
-                    text = "Pick from contacts",
-                    onClick = {
-                        val intent = Intent(Intent.ACTION_PICK, ContactsContract.CommonDataKinds.Phone.CONTENT_URI)
-                        picker.launch(intent)
-                    },
-                    enabled = contacts.size < 5,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                StaggeredEntrance(index = 0, triggerKey = contacts.size) { DiagonalColorHeader(
+                    height = 200.dp,
+                    color = colors.secondary,
+                    art = ScreenHeroArt.People,
+                    triggerKey = contacts.size,
+                ) {
+                    ScreenHeader(
+                        title = "Emergency contacts",
+                        subtitle = "Choose up to five people, in priority order.",
+                        modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 16.dp),
+                        titleColor = colors.secondaryText,
+                        subtitleColor = colors.secondaryText,
+                        titleSize = 40.sp,
+                    )
+                } }
             }
             item {
-                RakshakSecondaryButton(
-                    text = "Type a number",
-                    onClick = { pickedName = ""; pickedNumber = "+91"; editing = null; showEditor = true },
-                    enabled = contacts.size < 5,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                StaggeredEntrance(index = 1, triggerKey = contacts.size) { Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    ChunkyButton(
+                        text = "Pick from contacts",
+                        onClick = {
+                            val intent = Intent(Intent.ACTION_PICK, ContactsContract.CommonDataKinds.Phone.CONTENT_URI)
+                            picker.launch(intent)
+                        },
+                        enabled = contacts.size < 5,
+                        modifier = Modifier.weight(1f),
+                        style = ChunkyButtonStyle.Blue,
+                        leadingIcon = { Icon(Icons.Default.Person, contentDescription = null) },
+                    )
+                    ChunkyButton(
+                        text = "Type a number",
+                        onClick = { pickedName = ""; pickedNumber = "+91"; editing = null; showEditor = true },
+                        enabled = contacts.size < 5,
+                        modifier = Modifier.weight(1f),
+                        style = ChunkyButtonStyle.Ghost,
+                        leadingIcon = { Icon(Icons.Default.Add, contentDescription = null) },
+                    )
+                } }
             }
             item {
                 AnimatedVisibility(
@@ -175,6 +181,7 @@ fun ContactsScreen() {
                     Row(
                         Modifier
                             .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
                             .background(colors.error, RoundedCornerShape(12.dp))
                             .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -193,19 +200,33 @@ fun ContactsScreen() {
 
             items(5) { slot ->
                 val contact = contacts.getOrNull(slot)
-                if (contact == null) {
-                    RakshakSecondaryButton(
-                        text = "Add person ${slot + 1}",
-                        onClick = {
-                            pickedName = ""
-                            pickedNumber = "+91"
-                            editing = null
-                            showEditor = true
-                        },
-                        enabled = contacts.size < 5,
-                        modifier = Modifier.fillMaxWidth().height(72.dp),
-                        leadingIcon = Icons.Default.Add,
-                    )
+                val priorityColors = listOf(colors.primary, colors.secondary, colors.success, colors.cream, colors.highlight)
+                StaggeredEntrance(index = slot + 2, triggerKey = contacts.size) { if (contact == null) {
+                    val badgeColor = priorityColors[slot]
+                    val badgeText = if (slot == 1) colors.secondaryText else colors.primaryText
+                    StickerCard(Modifier.fillMaxWidth().padding(horizontal = 16.dp), accent = if (slot == 0) colors.highlight else badgeColor) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                Modifier.size(58.dp).graphicsLayer { rotationZ = -4f }.background(badgeColor, RoundedCornerShape(18.dp)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text("${slot + 1}", color = badgeText, style = MaterialTheme.typography.displaySmall.copy(fontSize = 36.sp))
+                            }
+                            Spacer(Modifier.size(12.dp))
+                            ChunkyButton(
+                                text = "Add person ${slot + 1}",
+                                onClick = {
+                                    pickedName = ""
+                                    pickedNumber = "+91"
+                                    editing = null
+                                    showEditor = true
+                                },
+                                enabled = contacts.size < 5,
+                                modifier = Modifier.weight(1f),
+                                style = ChunkyButtonStyle.Ghost,
+                            )
+                        }
+                    }
                 } else {
                     val index = slot
                     var isDragging by remember(contact.id) { mutableStateOf(false) }
@@ -217,7 +238,7 @@ fun ContactsScreen() {
                         ),
                         label = "contactDragScale",
                     )
-                    Card(
+                    StickerCard(
                         modifier = Modifier
                             .fillMaxWidth()
                             .animateItem()
@@ -238,12 +259,9 @@ fun ContactsScreen() {
                                     change.consume()
                                 }
                             },
-                        shape = RoundedCornerShape(24.dp),
-                        colors = CardDefaults.cardColors(containerColor = colors.surface),
-                        elevation = CardDefaults.cardElevation(defaultElevation = if (isDragging) 8.dp else 0.dp),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
+                        accent = if (slot == 0) colors.highlight else colors.primary,
                     ) {
-                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                 Box(
                                     Modifier
@@ -259,13 +277,12 @@ fun ContactsScreen() {
                                 Spacer(Modifier.size(10.dp))
                                 Column(Modifier.weight(1f)) {
                                     Text(contact.name, style = MaterialTheme.typography.titleMedium.copy(color = colors.text))
-                                    Text(contact.number, style = MaterialTheme.typography.bodyMedium.copy(color = colors.muted))
+                                    Text(contact.number, style = MaterialTheme.typography.bodyMedium.copy(color = colors.muted, fontSize = 16.sp))
                                 }
                                 Box(
-                                    Modifier
-                                        .background(colors.primary, RoundedCornerShape(8.dp))
-                                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                                ) { Text("${slot + 1}", style = MaterialTheme.typography.labelLarge.copy(color = colors.primaryText)) }
+                                    Modifier.size(42.dp).graphicsLayer { rotationZ = -4f }.background(priorityColors[slot], RoundedCornerShape(14.dp)),
+                                    contentAlignment = Alignment.Center,
+                                ) { Text("${slot + 1}", style = MaterialTheme.typography.titleLarge.copy(color = if (slot == 1) colors.secondaryText else colors.primaryText)) }
                                 Icon(
                                     Icons.Default.DragIndicator,
                                     contentDescription = "Drag to reorder",
@@ -301,7 +318,7 @@ fun ContactsScreen() {
                             }
                         }
                     }
-                }
+                } }
             }
         }
     }
@@ -378,15 +395,16 @@ private fun ContactEditor(initialName: String, initialNumber: String, enabled: B
         onDismissRequest = onDismiss,
         title = { Text("Add contact") },
         text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true)
-            OutlinedTextField(number, { number = it }, label = { Text("Phone number") }, supportingText = { Text("Use international format, for example +91 9876543210.") }, singleLine = true, isError = number.isNotBlank() && !valid)
+            StickerTextField(name, { name = it }, label = "Name", singleLine = true)
+            StickerTextField(number, { number = it }, label = "Phone number", supportingText = "Use international format, for example +91 9876543210.", singleLine = true, isError = number.isNotBlank() && !valid)
             if (number.isNotBlank() && !valid) Text("Enter a valid international number.", color = MaterialTheme.colorScheme.error)
         } },
         confirmButton = {
-            RakshakPrimaryButton(
+            ChunkyButton(
                 text = "Add contact",
                 onClick = { if (name.isNotBlank() && valid && enabled) onSave(name.trim(), number.filter { it == '+' || it.isDigit() }) },
                 enabled = name.isNotBlank() && valid && enabled,
+                style = ChunkyButtonStyle.Coral,
             )
         },
         dismissButton = { RakshakTextAction(text = "Cancel", onClick = onDismiss) },

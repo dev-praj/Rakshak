@@ -9,6 +9,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -46,6 +48,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.currentStateAsState
 import com.rakshak.BuildConfig
 import com.rakshak.RakshakApplication
@@ -56,12 +59,18 @@ import com.rakshak.monitoring.MonitoringService
 import com.rakshak.monitoring.MonitoringStarter
 import com.rakshak.monitoring.ProtectionHealth
 import com.rakshak.monitoring.SensorStream
-import com.rakshak.ui.components.RakshakPrimaryButton
-import com.rakshak.ui.components.RakshakSecondaryButton
 import com.rakshak.ui.components.RakshakScreenBackground
 import com.rakshak.ui.components.RakshakSwitch
 import com.rakshak.ui.components.RakshakTextAction
 import com.rakshak.ui.components.revealSource
+import com.rakshak.ui.components.stickerpop.ChunkyButton
+import com.rakshak.ui.components.stickerpop.ChunkyButtonStyle
+import com.rakshak.ui.components.stickerpop.DiagonalColorHeader
+import com.rakshak.ui.components.stickerpop.ScreenHeroArt
+import com.rakshak.ui.components.stickerpop.ScreenHeader
+import com.rakshak.ui.components.stickerpop.StickerCard
+import com.rakshak.ui.components.stickerpop.StickerChip
+import com.rakshak.ui.components.stickerpop.StaggeredEntrance
 import com.rakshak.ui.theme.MachaTheme
 import com.rakshak.ui.theme.PressScale
 import com.rakshak.ui.theme.rakshakSnapSpring
@@ -79,6 +88,12 @@ fun HomeScreen(onDelivery: () -> Unit) {
     val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val report = remember(settings, contacts.size, lifecycleState) {
         ProtectionHealth.inspect(context, settings, contacts.size)
+    }
+    val headerStatus = when {
+        settings.testMode -> "Test mode is on. Nothing will be sent."
+        report.covered -> "You're covered"
+        settings.monitoring -> "Monitoring is on, but something still needs a fix."
+        else -> "Protection is off"
     }
     val trace by SensorStream.trace.collectAsState()
     val scope = rememberCoroutineScope()
@@ -99,54 +114,58 @@ fun HomeScreen(onDelivery: () -> Unit) {
             Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 14.dp),
+                .padding(bottom = 92.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Rakshak", style = MaterialTheme.typography.headlineMedium, color = colors.text)
-                    Text(
-                        when {
-                            settings.testMode -> "Test mode is on. Nothing will be sent."
-                            report.covered -> "You're covered"
-                            settings.monitoring -> "Monitoring is on, but something still needs a fix."
-                            else -> "Protection is off"
+            StaggeredEntrance(index = 0, triggerKey = settings.monitoring) {
+              DiagonalColorHeader(
+                height = 200.dp,
+                color = colors.primary,
+                art = ScreenHeroArt.Home,
+                triggerKey = settings.monitoring,
+              ) {
+                Row(Modifier.fillMaxSize().padding(start = 20.dp, end = 20.dp, top = 20.dp), verticalAlignment = Alignment.Top) {
+                    Column(Modifier.weight(1f)) {
+                        ScreenHeader(
+                            title = "Rakshak",
+                            subtitle = "",
+                            titleColor = colors.primaryText,
+                            subtitleColor = colors.primaryText,
+                            titleSize = 42.sp,
+                        )
+                        StickerChip(
+                            text = headerStatus,
+                            containerColor = colors.highlight,
+                            contentColor = colors.highlightText,
+                            modifier = Modifier.padding(top = 2.dp),
+                        )
+                    }
+                    MonitoringSwitch(
+                        checked = settings.monitoring,
+                        onCheckedChange = { on ->
+                            scope.launch { app.preferences.setMonitoring(on) }
+                            if (on) MonitoringStarter.start(context, "home switch")
+                            else context.startService(Intent(context, MonitoringService::class.java).setAction(MonitoringService.ACTION_STOP))
                         },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colors.muted,
-                        modifier = Modifier.padding(top = 4.dp),
                     )
                 }
-                MonitoringSwitch(
-                    checked = settings.monitoring,
-                    onCheckedChange = { on ->
-                        scope.launch { app.preferences.setMonitoring(on) }
-                        if (on) MonitoringStarter.start(context, "home switch")
-                        else context.startService(Intent(context, MonitoringService::class.java).setAction(MonitoringService.ACTION_STOP))
-                    },
-                )
+              }
             }
 
-            StatusPanel(
+            StaggeredEntrance(index = 1, triggerKey = settings.monitoring) { StatusPanel(
                 gForce = trace.lastOrNull() ?: 1f,
                 active = report.covered,
-                modifier = Modifier.fillMaxWidth(),
-            )
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).offset(y = (-24).dp),
+            ) }
             if (report.problems.isNotEmpty()) {
-                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Protection health", style = MaterialTheme.typography.titleMedium, color = colors.text)
                     report.problems.forEach { item ->
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(colors.surface)
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
+                        StickerCard(modifier = Modifier.fillMaxWidth(), hardShadow = false, accent = colors.error) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text(item.title, style = MaterialTheme.typography.titleSmall, color = colors.text)
-                                Text(item.detail, style = MaterialTheme.typography.bodySmall, color = colors.muted)
+                                Text(item.detail, style = MaterialTheme.typography.bodyMedium, color = colors.muted)
                             }
                             if (item.fix != null) {
                                 RakshakTextAction(text = "Fix", onClick = {
@@ -155,27 +174,33 @@ fun HomeScreen(onDelivery: () -> Unit) {
                                     }
                                 })
                             }
+                            }
                         }
                     }
                 }
             }
 
             Column(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
                 horizontalAlignment = Alignment.Start,
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                RakshakPrimaryButton(
+                ChunkyButton(
                     text = "Test an alert",
                     onClick = { testDialog = true },
                     modifier = Modifier.fillMaxWidth(),
+                    style = ChunkyButtonStyle.Coral,
                 )
-                Box(
+                Box(Modifier.fillMaxWidth().height(86.dp)) {
+                  Box(Modifier.fillMaxWidth().height(80.dp).offset(x = 6.dp, y = 6.dp).clip(RoundedCornerShape(28.dp)).background(colors.primaryText))
+                  Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(56.dp)
+                        .height(80.dp)
                         .scale(sosScale)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(colors.error)
+                        .clip(RoundedCornerShape(28.dp))
+                        .background(colors.error, RoundedCornerShape(28.dp))
+                        .border(3.dp, colors.primaryText, RoundedCornerShape(28.dp))
                         .pointerInput(Unit) {
                             detectTapGestures(
                                 onPress = {
@@ -195,9 +220,9 @@ fun HomeScreen(onDelivery: () -> Unit) {
                     Box(
                         Modifier
                             .fillMaxWidth(holdProgress.coerceAtLeast(0.02f))
-                            .height(56.dp)
+                            .height(80.dp)
                             .align(Alignment.CenterStart)
-                            .background(colors.text.copy(alpha = 0.12f)),
+                            .background(colors.primaryText.copy(alpha = 0.18f)),
                     )
                     Text(
                         "Hold 2 seconds for SOS",
@@ -207,13 +232,15 @@ fun HomeScreen(onDelivery: () -> Unit) {
                     ManualSosProgressRing(
                         progress = holdProgress,
                         pressed = pressed,
-                        modifier = Modifier.align(Alignment.CenterEnd).padding(end = 16.dp).width(48.dp).height(48.dp),
+                        modifier = Modifier.align(Alignment.CenterEnd).padding(end = 16.dp).width(60.dp).height(60.dp),
                     )
+                  }
                 }
-                RakshakSecondaryButton(
+                ChunkyButton(
                     text = "Delivery status",
                     onClick = onDelivery,
                     modifier = Modifier.fillMaxWidth().revealSource("delivery"),
+                    style = ChunkyButtonStyle.Blue,
                 )
             }
         }
@@ -294,13 +321,8 @@ private fun StatusPanel(gForce: Float, active: Boolean, modifier: Modifier = Mod
         targetValue = if (active) colors.success else colors.border,
         label = "monitoringStatusAccent",
     )
-    Row(
-        modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(colors.surface2)
-            .padding(horizontal = 18.dp, vertical = 16.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+    StickerCard(modifier = modifier.fillMaxWidth(), accent = accent, containerColor = colors.surface) {
+      Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Box(
             Modifier
                 .width(4.dp)
@@ -321,8 +343,9 @@ private fun StatusPanel(gForce: Float, active: Boolean, modifier: Modifier = Mod
             )
         }
         Column(horizontalAlignment = Alignment.End) {
-            Text("G-FORCE", style = MaterialTheme.typography.labelSmall, color = colors.muted)
-            Text("%.1f g".format(gForce), style = MaterialTheme.typography.headlineSmall, color = colors.text)
+            Text("G-FORCE", style = MaterialTheme.typography.labelLarge, color = colors.muted)
+            Text("%.1f g".format(gForce), style = MaterialTheme.typography.displaySmall.copy(fontSize = 50.sp, lineHeight = 54.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Black), color = colors.text)
         }
+      }
     }
 }

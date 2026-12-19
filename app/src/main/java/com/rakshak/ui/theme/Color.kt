@@ -20,10 +20,15 @@ data class RakshakColorTokens(
     val secondaryText: Color,
     val highlight: Color,
     val highlightText: Color,
+    val cream: Color,
     val success: Color,
     val successText: Color,
     val error: Color,
     val errorText: Color,
+    val countdownBackground: Color,
+    val countdownTrack: Color,
+    val countdownInk: Color,
+    val countdownTestBlue: Color,
 )
 
 typealias MachaPalette = RakshakColorTokens
@@ -39,13 +44,18 @@ object RakshakPalette {
         primary = Color(0xFFFF5C33),
         primaryText = Color(0xFF151517),
         secondary = Color(0xFF2F7BFF),
-        secondaryText = Color(0xFF151517),
+        secondaryText = Color(0xFFF5F1EA),
         highlight = Color(0xFFFFE14D),
         highlightText = Color(0xFF151517),
+        cream = Color(0xFFF5F1EA),
         success = Color(0xFF4CC9F0),
         successText = Color(0xFF151517),
         error = Color(0xFFE8261C),
-        errorText = Color.Black,
+        errorText = Color(0xFFF5F1EA),
+        countdownBackground = Color(0xFFC9150C),
+        countdownTrack = Color(0xFFA3110A),
+        countdownInk = Color(0xFF151517),
+        countdownTestBlue = Color(0xFF174ECA),
     )
 
     val Light = RakshakColorTokens(
@@ -61,10 +71,15 @@ object RakshakPalette {
         secondaryText = Color(0xFFFFFFFF),
         highlight = Color(0xFFE5B100),
         highlightText = Color(0xFF151517),
+        cream = Color(0xFFF5F1EA),
         success = Color(0xFF1BA5D6),
         successText = Color(0xFF151517),
         error = Color(0xFFC9150C),
         errorText = Color(0xFFFFFFFF),
+        countdownBackground = Color(0xFFC9150C),
+        countdownTrack = Color(0xFFA3110A),
+        countdownInk = Color(0xFF151517),
+        countdownTestBlue = Color(0xFF174ECA),
     )
 
     fun forContext(context: Context): RakshakColorTokens {
