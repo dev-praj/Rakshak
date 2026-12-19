@@ -8,6 +8,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -30,7 +31,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.matchParentSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -87,6 +87,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
@@ -297,7 +300,7 @@ private fun TestModeTag() {
 }
 
 @Composable
-private fun CountdownRing(seconds: Int, totalSeconds: Int, size: androidx.compose.ui.unit.Dp, reducedMotion: Boolean, lastSeconds: Boolean) {
+private fun CountdownRing(seconds: Int, totalSeconds: Int, ringSize: androidx.compose.ui.unit.Dp, reducedMotion: Boolean, lastSeconds: Boolean) {
     val palette = MachaTheme.colors
     val progress = animateFloatAsState(
         targetValue = (seconds.toFloat() / totalSeconds.coerceAtLeast(1)).coerceIn(0f, 1f),
@@ -319,14 +322,14 @@ private fun CountdownRing(seconds: Int, totalSeconds: Int, size: androidx.compos
         }
     }
     Canvas(
-        Modifier.size(size).graphicsLayer {
+        Modifier.size(ringSize).graphicsLayer {
             val scale = if (lastSeconds && !reducedMotion) pulse.value else 1f
             scaleX = scale
             scaleY = scale
         },
     ) {
         val stroke = 16.dp.toPx()
-        val radius = size.minDimension / 2f - stroke / 2f
+        val radius = this.size.minDimension / 2f - stroke / 2f
         val topLeft = Offset(center.x - radius, center.y - radius)
         val diameter = radius * 2f
         drawCircle(
@@ -483,7 +486,7 @@ private fun SlideToCancel(onCancel: () -> Unit) {
 private fun SendHelpButton(text: String = "Send help now", onClick: () -> Unit) {
     val palette = MachaTheme.colors
     val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
-    val pressed by androidx.compose.foundation.interaction.collectIsPressedAsState(interaction)
+    val pressed by interaction.collectIsPressedAsState()
     val pressOffset by animateFloatAsState(if (pressed) 5f else 0f, tween(if (pressed) 70 else 120), label = "sendButtonPress")
     Box(Modifier.fillMaxWidth().height(70.dp).padding(end = 6.dp, bottom = 6.dp)) {
         Box(Modifier.matchParentSize().offset(5.dp, 5.dp).clip(CircleShape).background(palette.cream))
